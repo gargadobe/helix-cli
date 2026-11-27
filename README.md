@@ -57,6 +57,28 @@ $ aem up
 The `--open` argument takes a path, eg `--open=/products/`, will cause the browser to be openend
 at the specific location. Disable with `--no-open'.`
 
+### experimental local content Studio
+
+```bash
+aem up --studio --open '/.aem/cli/studio?path=/'
+```
+
+Studio edits existing authored HTML in `content/` alongside a preview rendered by
+the normal AEM server. Pull the page with `aem content` first, then open its
+extension-less path in Studio (for example `/products`). Edit text directly in
+the document or its block tables and click **Save locally**. The site preview
+refreshes after saving; existing live reload continues to work.
+
+Saves stay in `content/` and do not publish or push anything. Review the Git diff
+before using the existing content push workflow. If another editor changes the
+file, Studio refuses the stale save; **Reload latest** discards local unsaved
+edits after confirmation and loads the current file.
+
+Studio is disabled by default and requires a loopback bind address. This first
+increment supports text editing only, not block insertion, visual styling, AI,
+contracts, remote imports or `--html-folder` drafts. The authoring document is
+sandboxed; site scripts run only in the separate preview.
+
 ### browser console log forwarding
 
 The `--forward-browser-logs` flag enables forwarding of browser console messages (log, error, warn, info) to the terminal. This is particularly useful for debugging client-side issues without having to open the browser's developer tools.

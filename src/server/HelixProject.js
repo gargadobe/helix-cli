@@ -36,6 +36,11 @@ export class HelixProject extends BaseProject {
     return this;
   }
 
+  withStudio(value) {
+    this._server.withStudio(value);
+    return this;
+  }
+
   withForwardBrowserLogs(value) {
     this._server.withForwardBrowserLogs(value);
     return this;

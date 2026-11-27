@@ -1,0 +1,53 @@
+/*
+ * Copyright 2026 Adobe. All rights reserved.
+ * This file is licensed to you under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License. You may obtain a copy
+ * of the License at http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under
+ * the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
+ * OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ */
+:root {
+  font: 15px/1.5 system-ui, sans-serif;
+  color: #222;
+  background: #f5f5f5;
+}
+
+body { margin: 0; }
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 24px;
+  background: white;
+  border-bottom: 1px solid #ddd;
+}
+
+header strong { margin-right: auto; }
+small { font-size: 12px; font-weight: normal; color: #666; }
+form { display: flex; align-items: center; gap: 8px; }
+input, button { font: inherit; padding: 7px 12px; border: 1px solid #888; border-radius: 4px; }
+button { cursor: pointer; background: white; }
+button:disabled { cursor: default; opacity: .5; }
+#save { background: #1473e6; color: white; border-color: #1473e6; }
+:focus-visible { outline: 2px solid #1473e6; outline-offset: 3px; }
+#status { padding: 12px 24px; margin: 0; min-height: 24px; }
+.error { color: #b40000; }
+main { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding: 0 24px 24px; }
+section { min-width: 0; }
+h1, h2 { font-size: 17px; margin: 8px 0; }
+section p { color: #555; margin: 0 0 12px; }
+iframe { width: 100%; height: calc(100vh - 230px); min-height: 400px; box-sizing: border-box; border: 1px solid #ccc; background: white; }
+.authoring { padding: 24px; background: white; min-height: calc(100vh - 48px); }
+.authoring table { border-collapse: collapse; width: 100%; margin: 24px 0; }
+.authoring th, .authoring td { border: 1px solid #aaa; padding: 12px; vertical-align: top; }
+.authoring th { background: #eee; text-align: left; }
+.authoring img { max-width: 100%; height: auto; }
+@media (max-width: 850px) {
+  main { grid-template-columns: 1fr; }
+  header { gap: 8px; }
+  input { width: 140px; }
+}

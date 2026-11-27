@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Studio test fixture</title></head>
+<body>
+  <form id="page-form"><input id="page-path"><button>Open</button></form>
+  <button id="save" disabled>Save locally</button><button id="reload">Reload latest</button>
+  <p id="status"></p><iframe id="document" sandbox="allow-same-origin allow-scripts"></iframe>
+  <iframe id="preview"></iframe>
+  <script type="module">
+    window.model = {
+      html: '<!doctype html><html><head><title>Keep title</title><meta name="description" content="Keep metadata"></head><body><main><div><table><tr><th>Hero</th></tr><tr><td><p>Original</p></td></tr></table></div></main></body></html>',
+      revision: 'original',
+    };
+    window.discard = false;
+    window.confirm = () => window.discard;
+    window.fetch = async (url, options) => {
+      let body = window.model;
+      let ok = true;
+      if (url.endsWith('/session')) {
+        body = { token: 'session-token' };
+      } else if (new URL(url, location.origin).searchParams.get('path') === '/missing') {
+        ok = false;
+        body = { message: 'Local content page not found.' };
+      } else if (options?.method === 'PUT') {
+        const proposed = JSON.parse(options.body);
+        if (proposed.revision !== window.model.revision) {
+          ok = false;
+          body = { message: 'The file changed outside Studio. Reload latest before editing again.' };
+        } else {
+          window.model = { html: proposed.html, revision: 'saved' };
+          body = { revision: 'saved' };
+          window.savedToken = options.headers['x-aem-studio-token'];
+        }
+      }
+      return { ok, async json() { return body; } };
+    };
+    await import('../src/studio.js');
+    window.ready = true;
+  </script>
+</body></html>

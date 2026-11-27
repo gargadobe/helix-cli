@@ -24,6 +24,7 @@ import { saveSiteTokenToFile } from '../config/config-utils.js';
 import { CONTENT_DIR } from '../content/content-shared.js';
 import { renderContentHtml } from '../content/content-html-pipeline.js';
 import { resolveDaImsClientId, resolveDaImsScope, startDaLoginRedirect } from '../content/da-auth.js';
+import ContentStudio from './ContentStudio.js';
 
 const LOGIN_ROUTE = '/.aem/cli/login';
 const LOGIN_ACK_ROUTE = '/.aem/cli/login/ack';
@@ -60,6 +61,11 @@ export class HelixServer extends BaseServer {
 
   withLiveReload(value) {
     this._enableLiveReload = value;
+    return this;
+  }
+
+  withStudio(value) {
+    this._enableStudio = value;
     return this;
   }
 
@@ -651,7 +657,15 @@ export class HelixServer extends BaseServer {
   }
 
   async setupApp() {
+    if (this._enableStudio && !['127.0.0.1', 'localhost', '::1'].includes(this.addr)) {
+      throw new Error('Studio requires a loopback bind address. Use --addr 127.0.0.1.');
+    }
     await super.setupApp();
+    if (this._enableStudio) {
+      const studio = new ContentStudio(this._project, this);
+      studio.setup(this.app);
+      this.log.info('Local content Studio: /.aem/cli/studio?path=/');
+    }
     if (this._enableLiveReload) {
       this._liveReload = new LiveReload(this.log);
       this._liveReload.withForwardBrowserLogs(this._forwardBrowserLogs);

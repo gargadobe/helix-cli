@@ -20,6 +20,11 @@ import { AbstractServerCommand } from './abstract-server.cmd.js';
 import { checkForUpdates } from './update-check.js';
 
 export default class UpCommand extends AbstractServerCommand {
+  withStudio(value) {
+    this._studio = value;
+    return this;
+  }
+
   withLiveReload(value) {
     this._liveReload = value;
     return this;
@@ -125,7 +130,8 @@ export default class UpCommand extends AbstractServerCommand {
       .withCookies(this._cookies)
       .withHtmlFolder(this._htmlFolder)
       .withHtmlMount(this._htmlMount)
-      .withPreferPlainHtml(this._preferPlainHtml);
+      .withPreferPlainHtml(this._preferPlainHtml)
+      .withStudio(this._studio);
 
     this.log.info(chalk`{yellow     ___    ________  ___                          __      __ v${pkgJson.version}}`);
     this.log.info(chalk`{yellow    /   |  / ____/  |/  /  _____(_)___ ___  __  __/ /___ _/ /_____  _____}`);
