@@ -153,5 +153,6 @@ export function initPages(studio) {
   search.addEventListener('input', render);
   studio.on('page', render);
   studio.on('saved', refresh);
+  studio.on('project-changed', refresh);
   refresh();
 }

@@ -32,6 +32,7 @@ export function initAgentWorkspace(studio) {
   let timer;
   let permissionKey = '';
   let activeAgent;
+  let pendingApprovals = 0;
   const names = new Map();
   let epoch = 0;
 
@@ -39,12 +40,12 @@ export function initAgentWorkspace(studio) {
   const showError = (error) => studio.message(error.message, true);
   const syncButtons = () => {
     $('#agent-workspace').hidden = state !== 'disconnected';
-    send.disabled = state !== 'ready';
+    send.disabled = state !== 'ready' || pendingApprovals > 0;
     disconnect.disabled = state === 'disconnected';
     for (const button of list.querySelectorAll('button')) {
       button.disabled = state !== 'disconnected';
     }
-    const label = {
+    const label = pendingApprovals && state !== 'disconnected' ? 'Awaiting your approval' : {
       connecting: 'Connecting…',
       ready: 'Ready for your next message',
       working: 'Agent working…',
@@ -58,6 +59,7 @@ export function initAgentWorkspace(studio) {
     }
     state = snapshot.state;
     activeAgent = snapshot.agent;
+    pendingApprovals = snapshot.permissions.length;
     syncButtons();
     conversation.hidden = state === 'disconnected' && !snapshot.events.length && !log.children.length;
     const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
@@ -86,8 +88,40 @@ export function initAgentWorkspace(studio) {
         const card = document.createElement('section');
         const heading = document.createElement('h3');
         heading.textContent = 'Tool approval requested';
+        const title = document.createElement('p');
+        title.className = 'agent-tool-title';
+        title.textContent = permission.tool.title || permission.tool.kind || 'Review this tool request';
+        const input = permission.tool.rawInput || {};
+        const file = document.createElement('code');
+        file.textContent = input.fileName || input.path || '';
+        file.hidden = !file.textContent;
         const detail = document.createElement('pre');
-        detail.textContent = JSON.stringify(permission.tool, null, 2);
+        const diff = permission.tool.kind === 'edit' && typeof input.diff === 'string' ? input.diff : null;
+        detail.textContent = diff || JSON.stringify(permission.tool, null, 2);
+        detail.className = diff ? 'agent-diff' : '';
+        detail.tabIndex = 0;
+        detail.setAttribute('role', 'region');
+        detail.setAttribute('aria-label', diff ? 'Proposed file changes' : 'Tool request details');
+        if (diff) {
+          // WebKit needs explicit horizontal keyboard scrolling for preformatted regions.
+          detail.addEventListener('keydown', (event) => {
+            const direction = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+            if (direction && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+              event.preventDefault();
+              detail.scrollLeft += direction * 40;
+            }
+          });
+        }
+        const full = document.createElement('details');
+        full.hidden = !diff;
+        const summary = document.createElement('summary');
+        summary.textContent = 'Full tool request';
+        const raw = document.createElement('pre');
+        raw.tabIndex = 0;
+        raw.setAttribute('role', 'region');
+        raw.setAttribute('aria-label', 'Full tool request JSON');
+        raw.textContent = JSON.stringify(permission.tool, null, 2);
+        full.append(summary, raw);
         const buttons = document.createElement('div');
         buttons.className = 'tools';
         const choose = (optionId) => {
@@ -114,12 +148,13 @@ export function initAgentWorkspace(studio) {
         deny.textContent = 'Cancel request';
         deny.addEventListener('click', () => choose(null));
         buttons.append(deny);
-        card.append(heading, detail, buttons);
+        card.append(heading, title, file, detail, buttons, full);
         return card;
       }));
     }
     if (snapshot.turn > completedTurn) {
       completedTurn = snapshot.turn;
+      studio.emit('project-changed');
       studio.refreshPreview();
       if (studio.dirty) {
         studio.message('Agent finished. Your unsaved edits are preserved; review the disk changes before reloading.', true);
@@ -150,6 +185,8 @@ export function initAgentWorkspace(studio) {
     const current = epoch;
     clearTimeout(timer);
     state = 'connecting';
+    activeAgent = agent;
+    pendingApprovals = 0;
     sequence = 0;
     completedTurn = 0;
     log.replaceChildren();
@@ -230,6 +267,7 @@ export function initAgentWorkspace(studio) {
     send.disabled = true;
     try {
       await render(await action('disconnect'), current);
+      studio.emit('project-changed');
       studio.refreshPreview();
     } catch (error) {
       showError(error);
@@ -239,7 +277,7 @@ export function initAgentWorkspace(studio) {
   });
   $('#agent-form').addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (state !== 'ready' || !prompt.value.trim()) {
+    if (state !== 'ready' || pendingApprovals || !prompt.value.trim()) {
       return;
     }
     const text = prompt.value;

@@ -1,0 +1,4 @@
+.tabs [role="tablist"] { display: flex; gap: 0.3rem; padding: 0.3rem; background: var(--secondary); border-radius: var(--radius); overflow: auto; }
+.tabs [role="tab"] { flex: 1; white-space: nowrap; padding: 0.6rem 1rem; border: 0; border-radius: calc(var(--radius) - 3px); background: transparent; color: var(--muted-foreground); font-size: 13px; }
+.tabs [aria-selected="true"] { background: var(--background); color: var(--foreground); box-shadow: var(--shadow); }
+.tabs [role="tabpanel"] { padding: 1.5rem 0; }

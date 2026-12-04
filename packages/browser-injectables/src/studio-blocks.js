@@ -85,7 +85,9 @@ export function initBlockPicker(studio) {
 
   const install = async (block) => {
     studio.message(`Installing ${block.title}…`);
-    const installed = await studio.mutate(`${studio.route}/blocks/${block.name}/install`, 'POST');
+    const installed = await studio.mutate(`${studio.route}/blocks/${block.name}/install`, 'POST', {
+      source: block.inBlocksUI ? 'blocks-ui' : 'collection',
+    });
     Object.assign(block, installed, { usage: block.usage });
     studio.refreshPreview();
   };
@@ -103,13 +105,15 @@ export function initBlockPicker(studio) {
     let node = existingBlock(editor, block.name)?.cloneNode(true);
     let note = node ? 'Copied from this page.' : '';
     if (!node) {
-      const sourceName = block.inCollection && !block.usage.length ? 'collection' : 'project';
+      const sourceName = !block.usage.length
+        ? (block.sampleSource || (block.inCollection ? 'collection' : 'project')) : 'project';
       const sample = await studio.mutate(`${studio.route}/blocks/${block.name}/sample`, 'POST', { source: sourceName, page: studio.pagePath });
       node = new DOMParser().parseFromString(sample.html, 'text/html').body.firstElementChild;
       if (sample.starter) {
         note = 'Starter content: replace it with your own.';
       } else {
-        note = sample.from ? `Copied from ${sample.from}.` : 'Sample content from the Adobe block collection.';
+        note = sample.from ? `Copied from ${sample.from}.`
+          : `Sample content from ${sample.source === 'blocks-ui' ? 'Blocks UI' : 'the Adobe block collection'}.`;
       }
     }
     if (!node) {
@@ -195,6 +199,9 @@ export function initBlockPicker(studio) {
     if (block.system) {
       return element('span', { className: 'badge', textContent: 'Site-wide' });
     }
+    if (block.inBlocksUI) {
+      return element('span', { className: 'badge collection', textContent: 'Blocks UI' });
+    }
     if (block.inProject) {
       return element('span', { className: 'badge project', textContent: block.origin === 'collection' ? 'Installed' : 'Project' });
     }
@@ -205,7 +212,8 @@ export function initBlockPicker(studio) {
     const query = search.value.trim().toLowerCase();
     const visible = blocks.filter((block) => (filter === 'all'
       || (filter === 'project' && block.inProject)
-      || (filter === 'collection' && block.inCollection))
+      || (filter === 'collection' && block.inCollection)
+      || (filter === 'blocks-ui' && block.inBlocksUI))
       && `${block.name} ${block.description}`.toLowerCase().includes(query));
     list.replaceChildren(...visible.map((block) => {
       const tools = element('div', { className: 'card-tools' });
@@ -231,10 +239,11 @@ export function initBlockPicker(studio) {
             await install(block);
             studio.message(`Installed blocks/${block.name}/.`);
             render();
-          })));
+          }), { blocked: block.conflict }));
         }
-        const insertButton = control(textButton('Insert', 'primary small', 'add'), () => insert(block), { edit: true });
-        insertButton.dataset.tip = block.inProject ? `Insert ${block.title}` : 'Install from the Adobe collection and insert';
+        const insertButton = control(textButton('Insert', 'primary small', 'add'), () => insert(block), { edit: true, blocked: block.conflict });
+        insertButton.dataset.tip = block.conflict || (block.inProject ? `Insert ${block.title}`
+          : `Install from ${block.inBlocksUI ? 'Blocks UI' : 'the Adobe collection'} and insert`);
         tools.append(insertButton);
       }
       const meta = element('small', { className: 'meta', textContent: pagesText(block.usage) });
@@ -246,6 +255,7 @@ export function initBlockPicker(studio) {
         { className: 'card' },
         element('div', { className: 'card-head' }, icon('block'), element('strong', { textContent: block.title }), badge(block)),
         element('p', { textContent: block.description }),
+        ...(block.conflict ? [element('p', { className: 'hint', textContent: block.conflict })] : []),
         element('div', { className: 'card-foot' }, meta, tools),
       );
       card.dataset.name = block.name;
@@ -262,6 +272,16 @@ export function initBlockPicker(studio) {
     say('Loading blocks…');
     refreshButton.disabled = true;
     try {
+      if (filter === 'blocks-ui') {
+        const result = await studio.request(`${studio.route}/blocks?source=blocks-ui`);
+        if (current !== generation) {
+          return;
+        }
+        ({ blocks, collectionError } = result);
+        render();
+        say(`${blocks.length} Blocks UI blocks · Distribution license pending approval. Header, footer and forms are not included.${collectionError ? ` ${collectionError}` : ''}`);
+        return;
+      }
       const local = await studio.request(`${studio.route}/blocks?source=project`);
       if (current !== generation) {
         return;
@@ -290,8 +310,13 @@ export function initBlockPicker(studio) {
 
   const options = [...document.querySelectorAll('#block-filter button')];
   options.forEach((option) => option.addEventListener('click', () => {
+    const changedSource = (filter === 'blocks-ui') !== (option.dataset.filter === 'blocks-ui');
     filter = option.dataset.filter;
     options.forEach((other) => other.setAttribute('aria-pressed', String(other === option)));
+    if (changedSource) {
+      blocks = [];
+      load();
+    }
     render();
   }));
   createForm.addEventListener('submit', (event) => {
@@ -313,5 +338,6 @@ export function initBlockPicker(studio) {
   studio.on('page', describeTarget);
   studio.on('change', describeTarget);
   studio.on('saved', load);
+  studio.on('project-changed', load);
   load();
 }

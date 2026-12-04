@@ -91,7 +91,8 @@ const SHELL = `<!doctype html>
 <div class="segmented" role="group" aria-label="Show blocks" id="block-filter">
 <button type="button" data-filter="all" aria-pressed="true">All</button>
 <button type="button" data-filter="project" aria-pressed="false">Project</button>
-<button type="button" data-filter="collection" aria-pressed="false">Collection</button></div>
+<button type="button" data-filter="collection" aria-pressed="false">Collection</button>
+<button type="button" data-filter="blocks-ui" aria-pressed="false">Blocks UI</button></div>
 <p id="insert-target" class="hint target"><span data-icon="pin" aria-hidden="true"></span><span></span></p>
 <p id="block-feedback" class="hint" role="status" aria-live="polite"></p>
 <ul id="block-list" class="cards"></ul></section>
@@ -108,11 +109,11 @@ const SHELL = `<!doctype html>
 <p class="hint">Connecting starts the local CLI in this project. Its configured model may receive project content, and its tools can modify files. Existing CLI permissions still apply. Review requested tool approvals and your Git diff; this is not a sandbox.</p>
 </div>
 <div id="agent-conversation" class="agent-conversation" hidden>
-<div class="agent-session-bar"><strong id="agent-connection">Disconnected</strong><button id="agent-disconnect" type="button" class="small">Disconnect</button></div>
+<div class="agent-session-bar"><strong id="agent-connection" role="status" aria-live="polite">Disconnected</strong><button id="agent-disconnect" type="button" class="small">Disconnect</button></div>
 <div id="agent-log" class="agent-log" role="log" aria-label="Agent conversation" aria-live="polite"></div>
 <div id="agent-permissions" class="agent-permissions" aria-label="Agent tool approvals"></div>
 <form id="agent-form" class="agent-form"><label for="agent-prompt">Message your agent</label>
-<textarea id="agent-prompt" rows="4" maxlength="16000" required placeholder="What should change on this page?"></textarea>
+<textarea id="agent-prompt" name="prompt" rows="4" maxlength="16000" autocomplete="off" required placeholder="For example, create a block and add content…"></textarea>
 <div class="agent-compose-actions"><span class="hint">Follow-ups stay in this conversation.</span><button id="agent-send" type="submit" class="primary" disabled>Send</button></div></form>
 <p class="hint">Finished turns refresh the page from disk only when you have no unsaved edits. Disconnect stops the agent; files already changed are not rolled back.</p>
 </div></section>
@@ -384,7 +385,7 @@ export default class ContentStudio {
       }));
     }));
     router.post('/blocks/:name/install', mutation, json, asyncHandler(async (req, res) => {
-      res.json(await this.blocks.install(req.params.name));
+      res.json(await this.blocks.install(req.params.name, req.body?.source || 'collection'));
     }));
     router.delete('/blocks/:name', mutation, json, asyncHandler(async (req, res) => {
       res.json(await this.blocks.remove(req.params.name));

@@ -519,6 +519,7 @@ const studio = {
   clear,
   confirmDiscard,
   open: load,
+  emit,
   on: (type, listener) => events.addEventListener(type, (event) => listener(event.detail)),
   get editor() { return editable; },
   get busy() { return busy; },

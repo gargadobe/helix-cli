@@ -142,9 +142,9 @@ a.icon-button { text-decoration: none; }
 #agent-refresh { margin: 0 0 16px; }
 .agent-conversation { display: flex; flex-direction: column; gap: 12px; }
 .agent-conversation[hidden] { display: none; }
-.agent-session-bar, .agent-compose-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.agent-session-bar strong { font-size: 13px; }
-.agent-log { max-height: 42dvh; min-height: 120px; overflow: auto; padding: 12px; border: 1px solid var(--gray-200); border-radius: var(--radius); background: var(--gray-50); }
+.agent-session-bar, .agent-compose-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.agent-session-bar strong { min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+.agent-log { max-height: 42dvh; min-height: 120px; overflow: auto; overscroll-behavior: contain; padding: 12px; border: 1px solid var(--gray-200); border-radius: var(--radius); background: var(--gray-50); }
 .agent-log p { margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
 .agent-log p:last-child { margin-bottom: 0; }
 .agent-log [data-type="user"] { padding: 10px; background: var(--accent-subtle); border-radius: var(--radius); }
@@ -152,7 +152,12 @@ a.icon-button { text-decoration: none; }
 .agent-log [data-type="error"] { color: var(--negative); }
 .agent-permissions section { padding: 12px; border: 1px solid var(--notice); border-radius: var(--radius); margin-bottom: 12px; }
 .agent-permissions h3 { margin: 0 0 8px; font-size: 14px; }
-.agent-permissions pre { max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; }
+.agent-tool-title { margin: 0 0 8px; font-weight: 600; overflow-wrap: anywhere; }
+.agent-permissions code { display: block; overflow-wrap: anywhere; font-size: 12px; }
+.agent-permissions pre { max-height: 240px; overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.agent-permissions .agent-diff { white-space: pre; overflow-wrap: normal; }
+.agent-permissions details { margin-top: 12px; }
+.agent-permissions summary { cursor: pointer; font-size: 12px; }
 .agent-form { display: flex; flex-direction: column; gap: 8px; }
 .agent-form label { font-size: 13px; font-weight: 700; }
 .agent-form textarea { width: 100%; min-height: 100px; resize: vertical; padding: 10px; border: 1px solid var(--gray-400); border-radius: var(--radius); background: var(--gray-25); }
@@ -285,6 +290,7 @@ iframe { width: 100%; height: 100%; border: 0; background: white; }
   .topbar .actions #undo { margin-left: auto; }
   .workspace { grid-template-columns: 52px minmax(0, 1fr); }
   .sidebar { max-height: 42dvh; }
+  .sidebar:has(#panel-ai:not([hidden])) { max-height: 65dvh; }
   .workspace > .pane { grid-column: 1 / -1; }
   .pane > iframe, .stage { flex: none; height: 65dvh; }
   .workspace button, .workspace input, .topbar button { min-height: 40px; }

@@ -1,0 +1,16 @@
+{
+  "library": "blocks-ui",
+  "name": "cta",
+  "title": "Call to action",
+  "description": "Turn interest into action with one focused, purposeful section.",
+  "version": "0.1.0",
+  "licenseStatus": "pending",
+  "source": "local-checkout",
+  "hashes": {
+    "blocks/cta/cta.html": "7a569fdf6dd413386fab0519249890faf7c6bf05afcca5e6acfec933069c35d7",
+    "blocks/cta/cta.css": "f81e244b0439f72f254f4d813020fbd23cf155655328118aa3feb85b8cb8f2f9",
+    "blocks/cta/cta.js": "ab8c96a25d2c1f766beb81a5a1274d7de28eab110efb610550efa5fb1447622f",
+    "styles/tokens.css": "f4e7ffc642b1c85ead1cf0e633762c7c0cfaaabcf15dfbdfbaab3363361518cc",
+    "styles/base.css": "742d3ac8f4e3049f0791542bea6c05eb5553bfff2a499818ed2080d77b6387ca"
+  }
+}

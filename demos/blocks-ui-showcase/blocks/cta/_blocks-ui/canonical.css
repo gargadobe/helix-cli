@@ -1,0 +1,3 @@
+.cta { padding: clamp(2rem, 5vw, 4rem); border: 1px solid var(--border); border-radius: var(--radius); background: var(--secondary); text-align: center; }
+.cta h2 { margin-top: 0; }
+.cta p { color: var(--muted-foreground); }

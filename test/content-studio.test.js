@@ -17,6 +17,7 @@ import sinon from 'sinon';
 import { HelixServer } from '../src/server/HelixServer.js';
 import ContentStudio from '../src/server/ContentStudio.js';
 import StudioAgentBridge from '../src/server/StudioAgentBridge.js';
+import StudioBlocks from '../src/server/StudioBlocks.js';
 import { createTestRoot } from './utils.js';
 
 describe('Local content Studio', () => {
@@ -293,6 +294,24 @@ describe('Local content Studio', () => {
     assert.equal((await mutate('/page?path=/', 'DELETE', { revision: body.revision })).status, 200);
     assert.equal((await read()).response.status, 404);
     assert.equal((await mutate('/pages', 'POST', { path: '/' })).status, 201);
+  });
+
+  it('forwards explicit library sources without weakening mutation authentication', async () => {
+    const install = sinon.stub(StudioBlocks.prototype, 'install').resolves({ name: 'accordion', origin: 'blocks-ui' });
+    const sample = sinon.stub(StudioBlocks.prototype, 'sample').resolves({ html: '<div class="accordion"></div>' });
+    await start();
+    const unauthenticated = await fetch(`${base}/blocks/accordion/install`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"source":"blocks-ui"}',
+    });
+    assert.equal(unauthenticated.status, 401);
+    assert.equal(install.called, false);
+    await session();
+    assert.equal((await mutate('/blocks/accordion/install', 'POST', { source: 'blocks-ui' })).status, 200);
+    assert.deepEqual(install.firstCall.args, ['accordion', 'blocks-ui']);
+    assert.equal((await mutate('/blocks/accordion/install', 'POST', {})).status, 200);
+    assert.deepEqual(install.secondCall.args, ['accordion', 'collection']);
+    assert.equal((await mutate('/blocks/accordion/sample', 'POST', { source: 'blocks-ui', page: '/' })).status, 200);
+    assert.deepEqual(sample.firstCall.args.slice(0, 2), ['accordion', 'blocks-ui']);
   });
 
   it('exposes custom block creation, local-only discovery and guarded removal', async () => {

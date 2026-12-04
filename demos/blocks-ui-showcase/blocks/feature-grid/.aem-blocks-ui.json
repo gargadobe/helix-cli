@@ -1,0 +1,16 @@
+{
+  "library": "blocks-ui",
+  "name": "feature-grid",
+  "title": "Feature grid",
+  "description": "The important details, at a glance. A responsive grid of capabilities.",
+  "version": "0.1.0",
+  "licenseStatus": "pending",
+  "source": "local-checkout",
+  "hashes": {
+    "blocks/feature-grid/feature-grid.html": "793907fc64590fcd0547bdb0716a2dd64799aa94e2d86e24e6acb63fca8f2114",
+    "blocks/feature-grid/feature-grid.css": "c494b4fb13f6240cdddd36433119baaff5246c53123a096db404c5fdeebb1b90",
+    "blocks/feature-grid/feature-grid.js": "58329d9665a16121167d61ae2f4026f5841db3aef5140407da3e325cead299cc",
+    "styles/tokens.css": "f4e7ffc642b1c85ead1cf0e633762c7c0cfaaabcf15dfbdfbaab3363361518cc",
+    "styles/base.css": "742d3ac8f4e3049f0791542bea6c05eb5553bfff2a499818ed2080d77b6387ca"
+  }
+}

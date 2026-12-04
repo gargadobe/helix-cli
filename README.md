@@ -95,6 +95,44 @@ and downloading sample content require network; installed project blocks can
 be reused offline. Collection code includes provenance and its license, and
 shared helpers do not replace the project's runtime.
 
+#### Reusing Blocks UI
+
+Open **Blocks → Blocks UI** in Studio to browse the
+[Blocks UI library](https://gargadobe.github.io/blocks-ui/). **Insert** copies the
+canonical component into `blocks/<name>/` and adds editable sample content;
+**Save locally** renders it through the normal AEM preview. The default source
+is the published registry. This filter alone contacts Blocks UI; the existing
+Project/Collection workflow is unchanged.
+
+For local development across both hackathon checkouts, generate the registry
+once and point the Studio server at the Blocks UI checkout:
+
+```bash
+cd ~/adobe/hackathon/blocks-ui
+npm run registry
+cd /path/to/your-aem-site
+AEM_BLOCKS_UI_PATH=~/adobe/hackathon/blocks-ui aem up --local --studio
+```
+
+With an unlinked CLI checkout, replace `aem` with
+`node ~/adobe/hackathon/helix-cli/index.js`. The local source reads the current
+component HTML/CSS/JS directly; rebuild the registry when adding catalog entries.
+Installed components are **copy-and-own snapshots**, not live links: later library
+edits do not change installed blocks. Samples and code work offline after installation
+(externally hosted sample photos still need network).
+
+The adapter calls the original decorator inside an open shadow root with private
+foundation styles. It does not install a second loader, change `scripts/aem.js`,
+or apply global resets to the AEM site. Canonical code stays unchanged under
+`_blocks-ui/`; `.aem-blocks-ui.json` records its version and source hashes.
+Existing same-name blocks are marked as conflicts and never replaced. Header
+and footer remain AEM fragments; contact-form is excluded because Studio strips
+authored forms. These leave 13 reusable content blocks.
+
+**License:** Blocks UI currently has a pending-license notice, not an Apache
+grant. The installer preserves it as `LICENSE.blocks-ui`. Resolve distribution
+rights before publishing installed Blocks UI code outside the hackathon.
+
 Saves stay in `content/` and do not publish or push anything. Review the Git diff
 before using the existing content push workflow. If another editor changes the
 file, Studio refuses the stale save; **Reload latest** discards local unsaved
@@ -114,8 +152,9 @@ Choose **Connect** for Copilot, Gemini CLI, or OpenCode to start a native
 [Agent Client Protocol](https://agentclientprotocol.com/) conversation in this
 project. Send a message, review tool requests with one-time **Allow** or **Deny**,
 and continue with follow-up messages in the same agent session. Completed turns
-refresh the editor and rendered preview when there are no unsaved browser edits;
-otherwise Studio preserves those edits and asks you to review the disk changes.
+refresh the block catalog, page list, and rendered preview. The editor reloads
+only when there are no unsaved browser edits; otherwise Studio preserves those
+edits and asks you to review the disk changes.
 **Disconnect** stops the conversation, but does not undo files already changed.
 An idle connection closes after 30 minutes.
 

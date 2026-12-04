@@ -17,6 +17,7 @@ import { select } from 'hast-util-select';
 import { toHtml } from 'hast-util-to-html';
 import { getFetch } from '../fetch-utils.js';
 import StudioPages, { sanitize } from './StudioPages.js';
+import StudioBlocksUI from './StudioBlocksUI.js';
 
 export const COLLECTION_REF = '303bac5b9680e87e802262296a255f4a782888c9';
 const REPOSITORY = 'adobe/aem-block-collection';
@@ -132,6 +133,7 @@ export default class StudioBlocks {
     this.project = project;
     this.catalogPromise = null;
     this.pages = new StudioPages(project);
+    this.blocksUI = new StudioBlocksUI();
   }
 
   async safePath(relative) {
@@ -207,9 +209,22 @@ export default class StudioBlocks {
     } catch {
       // Blocks without provenance are project-authored or copied from the boilerplate.
     }
+    let library = {};
+    try {
+      const provenance = JSON.parse(await fs.readFile(await this.safePath(`blocks/${name}/.aem-blocks-ui.json`), 'utf8'));
+      if (provenance.library === 'blocks-ui' && provenance.name === name) {
+        origin = 'blocks-ui';
+        library = this.blocksUI.describe({
+          name, title: provenance.title, description: provenance.description,
+        });
+      }
+    } catch {
+      // Other project blocks do not have a Blocks UI source record.
+    }
     return {
       files,
       origin,
+      ...library,
       editorUrl: `vscode://file${encodeURI(path.join(root, 'blocks', name, `${name}.js`).split(path.sep).join('/'))}`,
     };
   }
@@ -243,6 +258,9 @@ export default class StudioBlocks {
    * Lists project and collection blocks together, with local usage for each block.
    */
   async list(source = 'all') {
+    if (source === 'blocks-ui') {
+      return this.listBlocksUI();
+    }
     if (!['all', 'project', 'collection'].includes(source)) {
       fail(400, 'Choose all, project or collection blocks.');
     }
@@ -264,6 +282,37 @@ export default class StudioBlocks {
       block.usage = [...(usage.get(name)?.pages || [])].sort();
       return block;
     }));
+    return { blocks, collectionError };
+  }
+
+  async listBlocksUI() {
+    const [installed, usage] = await Promise.all([this.projectBlocks(), this.pages.usage()]);
+    const project = new Map(await Promise.all(installed.map(async (name) => [
+      name, await this.describeProject(name),
+    ])));
+    let entries = [];
+    let collectionError = null;
+    try {
+      entries = await this.blocksUI.entries();
+    } catch (error) {
+      collectionError = `Blocks UI unavailable: ${error.message}`;
+    }
+    const names = new Set([
+      ...entries.map((entry) => entry.name),
+      ...installed.filter((name) => project.get(name).origin === 'blocks-ui'),
+    ]);
+    const blocks = [...names].sort().map((name) => {
+      const local = project.get(name);
+      const inProject = local?.origin === 'blocks-ui';
+      const entry = entries.find((candidate) => candidate.name === name) || { name };
+      return {
+        ...this.summary(name, { inProject }),
+        ...this.blocksUI.describe(entry),
+        ...(inProject ? local : {}),
+        conflict: local && !inProject ? `The project already has ${name}. Existing blocks are never overwritten.` : '',
+        usage: [...(usage.get(name)?.pages || [])].sort(),
+      };
+    });
     return { blocks, collectionError };
   }
 
@@ -299,6 +348,32 @@ export default class StudioBlocks {
 
   async sample(name, source, { mediaDirectory } = {}) {
     checkName(name);
+    if (source === 'blocks-ui') {
+      let html;
+      try {
+        const record = JSON.parse(await fs.readFile(await this.safePath(`blocks/${name}/.aem-blocks-ui.json`), 'utf8'));
+        if (record.library === 'blocks-ui' && record.name === name) {
+          html = await fs.readFile(await this.safePath(`blocks/${name}/_blocks-ui/sample.html`), 'utf8');
+        }
+      } catch (error) {
+        if (error.code !== 'ENOENT') {
+          throw error;
+        }
+      }
+      if (!html) {
+        html = (await this.blocksUI.bundle(name)).files.get('_blocks-ui/sample.html');
+      }
+      const tree = unified().use(rehypeParse, { fragment: true }).parse(html);
+      const block = select(`.${name}`, tree);
+      if (!block) {
+        fail(502, 'Blocks UI sample has no matching block.');
+      }
+      return {
+        html: toHtml(sanitize(block, `https://gargadobe.github.io/blocks-ui/previews/${name}/`)),
+        starter: false,
+        source: 'blocks-ui',
+      };
+    }
     const starter = { html: `<div class="${name}"><div><div><p>Edit ${name} content here.</p></div></div></div>`, starter: true };
     if (source === 'project') {
       if (!(await this.projectBlocks()).includes(name)) {
@@ -418,8 +493,36 @@ export default function decorate(block) {
     return { name, removed: true };
   }
 
-  async install(name) {
+  async install(name, source = 'collection') {
     checkName(name);
+    if (source === 'blocks-ui') {
+      const installed = await this.projectBlocks();
+      if (installed.includes(name)) {
+        fail(409, `Block "${name}" already exists. Project blocks are never overwritten.`);
+      }
+      const { files, entry } = await this.blocksUI.bundle(name);
+      const { destination } = await this.reserve(name);
+      try {
+        for (const [file, text] of files) {
+          const output = path.join(destination, file);
+          // eslint-disable-next-line no-await-in-loop
+          await fs.mkdir(path.dirname(output), { recursive: true });
+          // eslint-disable-next-line no-await-in-loop
+          await fs.writeFile(output, text, { flag: 'wx' });
+        }
+      } catch (error) {
+        await fs.rm(destination, { recursive: true, force: true });
+        throw error;
+      }
+      return {
+        ...this.summary(name, { inProject: true }),
+        ...entry,
+        ...(await this.describeProject(name)),
+      };
+    }
+    if (source !== 'collection') {
+      fail(400, 'Choose collection or blocks-ui as the install source.');
+    }
     const catalog = await this.catalog();
     const prefix = `blocks/${name}/`;
     const entries = catalog.filter(({ path: file }) => file.startsWith(prefix));

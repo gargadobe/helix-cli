@@ -1,0 +1,16 @@
+{
+  "library": "blocks-ui",
+  "name": "tabs",
+  "title": "Tabs",
+  "description": "Related content, neatly organized. Full keyboard navigation included.",
+  "version": "0.1.0",
+  "licenseStatus": "pending",
+  "source": "local-checkout",
+  "hashes": {
+    "blocks/tabs/tabs.html": "f54d10150501dd741c60496267a6a0e140d1beee08a08cd38ee5e7cd9b48fd97",
+    "blocks/tabs/tabs.css": "3cfa661ea268235904cee9c000de75777ed700f42bd4cb674ef3f3e29b537e29",
+    "blocks/tabs/tabs.js": "e6e602bae1f838294282e3a7d7a056688d4b79f1799f5be9405b70b162f2216a",
+    "styles/tokens.css": "f4e7ffc642b1c85ead1cf0e633762c7c0cfaaabcf15dfbdfbaab3363361518cc",
+    "styles/base.css": "742d3ac8f4e3049f0791542bea6c05eb5553bfff2a499818ed2080d77b6387ca"
+  }
+}

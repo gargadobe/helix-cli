@@ -1,0 +1,2 @@
+/* Blocks UI styles are isolated inside the shadow root. */
+.accordion { display: block; }

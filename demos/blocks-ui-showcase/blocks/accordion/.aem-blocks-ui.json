@@ -1,0 +1,16 @@
+{
+  "library": "blocks-ui",
+  "name": "accordion",
+  "title": "Accordion",
+  "description": "A little less noise. Expandable sections for the details that matter.",
+  "version": "0.1.0",
+  "licenseStatus": "pending",
+  "source": "local-checkout",
+  "hashes": {
+    "blocks/accordion/accordion.html": "1bf8917d9bacf99ac82bd58c9fc71117678d129b45a72f0f4e62dc97eeed69f2",
+    "blocks/accordion/accordion.css": "2fe75454fb23f9dd4ebfcfc99990a7f8e6e3beb9acc777da5c88511b4806f7fd",
+    "blocks/accordion/accordion.js": "7473a7d099cd09c4445d3fbc20ea05091b4e6c13bbb944026c439a22035dfcd8",
+    "styles/tokens.css": "f4e7ffc642b1c85ead1cf0e633762c7c0cfaaabcf15dfbdfbaab3363361518cc",
+    "styles/base.css": "742d3ac8f4e3049f0791542bea6c05eb5553bfff2a499818ed2080d77b6387ca"
+  }
+}

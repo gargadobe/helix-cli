@@ -55,6 +55,54 @@ describe('Local content Studio browser', () => {
     frame.remove();
   });
 
+  it('loads Blocks UI explicitly and installs and inserts its own sample source', async () => {
+    assert.notInclude(frame.contentWindow.blockRequests, 'blocks-ui');
+    frame.contentWindow.blocksUI = [{
+      name: 'accordion',
+      title: 'Accordion',
+      description: 'Blocks UI accordion',
+      inProject: false,
+      inBlocksUI: true,
+      sampleSource: 'blocks-ui',
+      usage: [],
+    }];
+    doc.querySelector('[data-filter="blocks-ui"]').click();
+    await waitFor(() => doc.querySelector('[data-name="accordion"]'));
+    assert.include(doc.querySelector('#block-feedback').textContent, 'license pending');
+    assert.isNull(doc.querySelector('[data-name="hero"]'));
+    doc.querySelector('[data-name="accordion"] .primary').click();
+    await waitFor(() => doc.querySelector('#status').textContent.includes('Accordion inserted'));
+    assert.equal(frame.contentWindow.installSource, 'blocks-ui');
+    assert.equal(frame.contentWindow.sampleSource, 'blocks-ui');
+    assert.include(editor.textContent, 'Question');
+    assert.include(doc.querySelector('#status').textContent, 'Sample content from Blocks UI');
+    doc.querySelector('#save').click();
+    await waitFor(() => doc.querySelector('#status').textContent.startsWith('Saved locally'));
+    assert.match(frame.contentWindow.model.html, /<th[^>]*>Accordion<\/th>/);
+    doc.querySelector('[data-filter="project"]').click();
+    await waitFor(() => doc.querySelector('[data-name="hero"]'));
+    assert.exists(doc.querySelector('[data-name="accordion"]'));
+  });
+
+  it('blocks conflicting library actions instead of reusing a different same-name project block', async () => {
+    frame.contentWindow.blocksUI = [{
+      name: 'hero',
+      title: 'Hero',
+      description: 'Blocks UI hero',
+      inProject: false,
+      inBlocksUI: true,
+      usage: [],
+      conflict: 'The project already has hero. Existing blocks are never overwritten.',
+    }];
+    doc.querySelector('[data-filter="blocks-ui"]').click();
+    await waitFor(() => doc.querySelector('[data-name="hero"] .hint'));
+    const card = doc.querySelector('[data-name="hero"]');
+    assert.isTrue(card.querySelector('.primary').disabled);
+    assert.isTrue(card.querySelector('[aria-label="Install without inserting"]').disabled);
+    assert.include(card.textContent, 'never overwritten');
+    assert.isUndefined(frame.contentWindow.installSource);
+  });
+
   it('saves table text without editor attributes or losing document metadata', async () => {
     edit('Updated text');
     assert.isFalse(doc.querySelector('#save').disabled);
@@ -304,18 +352,67 @@ describe('Local content Studio browser', () => {
     edit('Keep unsaved browser work');
     frame.contentWindow.agentState.permissions = [{
       id: 'approval-1',
-      tool: { kind: 'edit', rawInput: { path: 'content/index.html' } },
+      tool: {
+        kind: 'edit',
+        title: 'Update page content',
+        rawInput: { path: 'content/index.html', diff: '-<h2>Old</h2>\n+<h2>Launch locally</h2>' },
+      },
       options: [{ optionId: 'once', name: 'Allow', kind: 'allow_once' }],
     }];
     await waitFor(() => doc.querySelector('#agent-permissions button'));
+    assert.include(doc.querySelector('#agent-connection').textContent, 'Awaiting your approval');
+    assert.isTrue(doc.querySelector('#agent-send').disabled);
+    assert.equal(doc.querySelector('#agent-permissions code').textContent, 'content/index.html');
+    assert.equal(doc.querySelector('[aria-label="Proposed file changes"]').textContent, '-<h2>Old</h2>\n+<h2>Launch locally</h2>');
+    assert.isNull(doc.querySelector('#agent-permissions h2'));
+    assert.include(doc.querySelector('#agent-permissions details').textContent, '"kind": "edit"');
+    assert.isFalse(doc.querySelector('#agent-permissions details').open);
     assert.isUndefined(frame.contentWindow.agentApproval);
     doc.querySelector('#agent-permissions button').click();
     await waitFor(() => frame.contentWindow.agentApproval);
     assert.equal(frame.contentWindow.agentApproval.optionId, 'once');
+    frame.contentWindow.agentState.permissions = [{
+      id: 'approval-2',
+      tool: { kind: 'execute', rawInput: { command: 'node --version', diff: 'Not an edit request' } },
+      options: [{ optionId: 'reject', kind: 'reject_once' }],
+    }];
+    await waitFor(() => doc.querySelector('[aria-label="Tool request details"]'));
+    assert.include(doc.querySelector('[aria-label="Tool request details"]').textContent, '"command": "node --version"');
+    assert.isTrue(doc.querySelector('#agent-permissions details').hidden);
+    doc.querySelector('#agent-permissions button').click();
+    await waitFor(() => frame.contentWindow.agentApproval.optionId === 'reject');
     frame.contentWindow.agentState.turn = 1;
     await waitFor(() => doc.querySelector('#status').textContent.includes('unsaved edits are preserved'));
     assert.equal(editor.querySelector('p').textContent, 'Keep unsaved browser work');
     doc.querySelector('#agent-disconnect').click();
+  });
+
+  it('discovers agent-created blocks and pages without replacing unsaved browser content', async () => {
+    doc.querySelector('#tab-ai').click();
+    await waitFor(() => doc.querySelector('#agent-list button'));
+    doc.querySelector('#agent-list button').click();
+    await waitFor(() => !doc.querySelector('#agent-send').disabled);
+    edit('Keep my draft while the catalog refreshes');
+    frame.contentWindow.blocks.push({
+      name: 'workflow-spotlight',
+      title: 'Workflow Spotlight',
+      description: 'Created by the agent',
+      inProject: true,
+      inCollection: false,
+      system: false,
+      usage: [],
+    });
+    frame.contentWindow.pages.push({ path: '/agent-created', title: 'Agent-created content' });
+    frame.contentWindow.pages[0].title = 'Updated page title';
+    frame.contentWindow.agentState.turn = 1;
+    await waitFor(() => doc.querySelector('[data-name="workflow-spotlight"]')
+      && doc.querySelector('#page-list').textContent.includes('Agent-created content'));
+    assert.include(doc.querySelector('#page-list').textContent, 'Updated page title');
+    assert.equal(editor.querySelector('p').textContent, 'Keep my draft while the catalog refreshes');
+    assert.isFalse(doc.querySelector('#save').disabled);
+    frame.contentWindow.pages[0].title = 'Partial changes after stopping';
+    doc.querySelector('#agent-disconnect').click();
+    await waitFor(() => doc.querySelector('#page-list').textContent.includes('Partial changes after stopping'));
   });
 
   it('does not revive a disconnected conversation when an older poll returns late', async () => {
