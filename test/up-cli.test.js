@@ -56,6 +56,7 @@ describe('hlx up', () => {
     mockUp.withHtmlMount.returnsThis();
     mockUp.withPreferPlainHtml.returnsThis();
     mockUp.withStudio.returnsThis();
+    mockUp.withLocal.returnsThis();
     mockUp.run.returnsThis();
     cli = (await new CLI().initCommands()).withCommandExecutor('up', mockUp);
   });
@@ -75,11 +76,17 @@ describe('hlx up', () => {
     sinon.assert.calledWith(mockUp.withOpen, '/');
     sinon.assert.calledOnce(mockUp.run);
     sinon.assert.calledWithExactly(mockUp.withStudio, false);
+    sinon.assert.calledWithExactly(mockUp.withLocal, false);
   });
 
   it('enables the opt-in content Studio', async () => {
     await cli.run(['up', '--studio']);
     sinon.assert.calledWithExactly(mockUp.withStudio, true);
+  });
+
+  it('enables local-only development', async () => {
+    await cli.run(['up', '--local']);
+    sinon.assert.calledWithExactly(mockUp.withLocal, true);
   });
 
   it('hlx up can use env', async () => {

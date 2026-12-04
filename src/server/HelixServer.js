@@ -442,7 +442,7 @@ export class HelixServer extends BaseServer {
     const ctx = new RequestContext(req, this._project);
     const { id } = ctx;
     const { log } = this;
-    const proxyUrl = new URL(this._project.proxyUrl);
+    const proxyUrl = this._project.proxyUrl ? new URL(this._project.proxyUrl) : null;
 
     const filePath = path.join(this._project.directory, ctx.path);
     if (path.relative(this._project.directory, filePath).startsWith('..')) {
@@ -550,13 +550,15 @@ export class HelixServer extends BaseServer {
               // content already had its own <head> -- still merge in the local head.html
               htmlContent = htmlContent.replace(/<\/head>/i, `${headHtml}</head>`);
             }
-            const proxyPageUrl = new URL(ctx.url, proxyUrl);
-            for (const [key, value] of proxyUrl.searchParams.entries()) {
-              proxyPageUrl.searchParams.append(key, value);
+            if (proxyUrl) {
+              const proxyPageUrl = new URL(ctx.url, proxyUrl);
+              for (const [key, value] of proxyUrl.searchParams.entries()) {
+                proxyPageUrl.searchParams.append(key, value);
+              }
+              htmlContent = utils.injectMeta(htmlContent, {
+                'hlx:proxyUrl': proxyPageUrl.href,
+              });
             }
-            htmlContent = utils.injectMeta(htmlContent, {
-              'hlx:proxyUrl': proxyPageUrl.href,
-            });
             if (needsDaContentAuth) {
               htmlContent = utils.injectDaContentAuthScript(htmlContent, {
                 previewOrigin,
@@ -628,6 +630,11 @@ export class HelixServer extends BaseServer {
       if (liveReload) {
         liveReload.endRequest(ctx.requestId);
       }
+    }
+
+    if (!proxyUrl) {
+      res.status(404).type('text').send('Local file not found.');
+      return;
     }
 
     try {

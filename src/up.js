@@ -45,6 +45,11 @@ export default function up() {
           type: 'boolean',
           default: false,
         })
+        .option('local', {
+          describe: 'Serve local content and code without a Git remote or content origin',
+          type: 'boolean',
+          default: false,
+        })
         .option('no-livereload', {
           // negation of the livereload option (resets open default)
           // see https://github.com/yargs/yargs/blob/master/docs/tricks.md#negating-boolean-arguments
@@ -166,6 +171,7 @@ export default function up() {
         .withHtmlMount(argv.htmlMount)
         .withPreferPlainHtml(argv.preferPlainHtml)
         .withStudio(argv.studio)
+        .withLocal(argv.local)
         .run();
     },
   };

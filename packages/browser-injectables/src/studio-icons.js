@@ -1,0 +1,85 @@
+/*
+ * Copyright 2026 Adobe. All rights reserved.
+ * This file is licensed to you under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License. You may obtain a copy
+ * of the License at http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under
+ * the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
+ * OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ */
+
+// 20px stroke icons in the spirit of Spectrum workflow icons.
+const PATHS = {
+  pages: 'M5 2.75h6.5L15 6.25v11H5z M11.5 2.75v3.5H15 M7.5 10h5 M7.5 13h5',
+  outline: 'M3 4.5h14 M6 10h11 M6 15.5h11 M3 8v9.5',
+  blocks: 'M3 3h6v6H3z M11 3h6v6h-6z M3 11h6v6H3z M11 11h6v6h-6z',
+  add: 'M10 4v12 M4 10h12',
+  remove: 'M4 10h12',
+  search: 'M8.5 3.5a5 5 0 1 0 0 10a5 5 0 1 0 0-10z M12.25 12.25L16.5 16.5',
+  undo: 'M7 5L3.5 8.5L7 12 M3.5 8.5h8a4.5 4.5 0 0 1 0 9h-3',
+  refresh: 'M16 10a6 6 0 1 1-1.76-4.24 M16 3.5v3h-3',
+  save: 'M4 3.5h9.5l2.5 2.5v10.5H4z M7 3.5v4h6v-4 M7 16.5v-5h6v5',
+  bold: 'M6 4h5a3 3 0 0 1 0 6H6z M6 10h6a3 3 0 0 1 0 6H6z',
+  italic: 'M9 4h6 M5 16h6 M12 4L8 16',
+  bullets: 'M8 5h9 M8 10h9 M8 15h9 M3.5 5h.01 M3.5 10h.01 M3.5 15h.01',
+  numbers: 'M8 5h9 M8 10h9 M8 15h9 M3 3.5h1.5v4 M3 13h2.5l-2.5 3.5h2.5',
+  link: 'M8.5 11.5a3 3 0 0 0 4.24 0l2.5-2.5a3 3 0 0 0-4.24-4.24l-.75.75 M11.5 8.5a3 3 0 0 0-4.24 0l-2.5 2.5a3 3 0 0 0 4.24 4.24l.75-.75',
+  unlink: 'M11.5 5.5l.25-.25a3 3 0 0 1 4.24 4.24l-1.5 1.5 M8.5 14.5l-.25.25a3 3 0 0 1-4.24-4.24l1.5-1.5 M3 3l14 14',
+  desktop: 'M2.5 4h15v9.5h-15z M7 16.5h6 M10 13.5v3',
+  tablet: 'M4.5 2.5h11v15h-11z M9 15h2',
+  mobile: 'M6.5 2.5h7v15h-7z M9.25 15h1.5',
+  external: 'M11 3.5h5.5V9 M16.5 3.5L9 11 M14 12v4.5H3.5V6H8',
+  up: 'M10 16V4 M5 9l5-5l5 5',
+  down: 'M10 4v12 M5 11l5 5l5-5',
+  duplicate: 'M7 7h9.5v9.5H7z M13 7V3.5H3.5V13H7',
+  delete: 'M3.5 5.5h13 M8 5.5V3.5h4v2 M5.5 5.5l.75 11h7.5l.75-11 M8.5 9v4.5 M11.5 9v4.5',
+  code: 'M7 6l-4 4l4 4 M13 6l4 4l-4 4 M11 4.5l-2 11',
+  eye: 'M2 10s3-5.5 8-5.5s8 5.5 8 5.5s-3 5.5-8 5.5S2 10 2 10z M10 7.75a2.25 2.25 0 1 0 0 4.5a2.25 2.25 0 1 0 0-4.5z',
+  download: 'M10 3v9.5 M6 9l4 4l4-4 M4 16.5h12',
+  check: 'M4 10.5l4 4l8-9',
+  close: 'M5 5l10 10 M15 5L5 15',
+  section: 'M3 4h14v12H3z M3 8h14',
+  block: 'M3.5 3.5h13v13h-13z M3.5 8h13 M10 8v8.5',
+  text: 'M4 5h12 M4 9h12 M4 13h8',
+  row: 'M3 7h14 M3 13h14',
+  column: 'M7 3v14 M13 3v14',
+  pin: 'M10 17.5s-5.5-5-5.5-9a5.5 5.5 0 0 1 11 0c0 4-5.5 9-5.5 9z M10 6.25a1.75 1.75 0 1 0 0 3.5a1.75 1.75 0 1 0 0-3.5z',
+};
+
+const SVG = 'http://www.w3.org/2000/svg';
+
+export function icon(name) {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 20 20');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  svg.classList.add('icon');
+  const path = document.createElementNS(SVG, 'path');
+  path.setAttribute('d', PATHS[name] || PATHS.block);
+  svg.append(path);
+  return svg;
+}
+
+/**
+ * Creates a quiet icon-only button. The label is used for screen readers and the tooltip.
+ */
+export function iconButton(name, label, { className = '' } = {}) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `icon-button ${className}`.trim();
+  button.setAttribute('aria-label', label);
+  button.dataset.tip = label;
+  button.append(icon(name));
+  return button;
+}
+
+// Adds icons to shell markup that declares data-icon.
+export function hydrateIcons(root = document) {
+  for (const target of root.querySelectorAll('[data-icon]')) {
+    if (!target.querySelector(':scope > svg.icon')) {
+      target.prepend(icon(target.dataset.icon));
+    }
+  }
+}

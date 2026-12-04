@@ -20,6 +20,11 @@ import { AbstractServerCommand } from './abstract-server.cmd.js';
 import { checkForUpdates } from './update-check.js';
 
 export default class UpCommand extends AbstractServerCommand {
+  withLocal(value) {
+    this._local = value;
+    return this;
+  }
+
   withStudio(value) {
     this._studio = value;
     return this;
@@ -131,7 +136,8 @@ export default class UpCommand extends AbstractServerCommand {
       .withHtmlFolder(this._htmlFolder)
       .withHtmlMount(this._htmlMount)
       .withPreferPlainHtml(this._preferPlainHtml)
-      .withStudio(this._studio);
+      .withStudio(this._studio)
+      .withLocal(this._local);
 
     this.log.info(chalk`{yellow     ___    ________  ___                          __      __ v${pkgJson.version}}`);
     this.log.info(chalk`{yellow    /   |  / ____/  |/  /  _____(_)___ ___  __  __/ /___ _/ /_____  _____}`);
@@ -145,15 +151,22 @@ export default class UpCommand extends AbstractServerCommand {
       // Silently ignore errors
     });
 
-    const ref = await GitUtils.getBranch(this.directory);
+    const ref = this._local ? null : await GitUtils.getBranch(this.directory);
     let gitUrlError;
-    try {
-      this._gitUrl = await GitUtils.getOriginURL(this.directory, { ref });
-    } catch (e) {
-      gitUrlError = e;
+    if (!this._local) {
+      try {
+        this._gitUrl = await GitUtils.getOriginURL(this.directory, { ref });
+      } catch (e) {
+        gitUrlError = e;
+      }
     }
 
-    if (!this._gitUrl) {
+    if (this._local) {
+      if (this._originalUrl) {
+        throw Error('--local and --url cannot be used together.');
+      }
+      this._url = null;
+    } else if (!this._gitUrl) {
       if (gitUrlError) {
         if (this._originalUrl && !this._originalUrl.includes('{{')) {
           this.log.warn(chalk`Could not parse git remote origin URL: {yellow ${gitUrlError.message}}`);
@@ -173,7 +186,7 @@ export default class UpCommand extends AbstractServerCommand {
       await this.initUrl(this._gitUrl, ref);
     }
     this._project.withProxyUrl(this._url);
-    const { site, org } = this.extractSiteAndOrg(this._url);
+    const { site, org } = this._url ? this.extractSiteAndOrg(this._url) : {};
     if (site && org) {
       this._project
         .withSite(site)
@@ -188,7 +201,9 @@ export default class UpCommand extends AbstractServerCommand {
 
     try {
       await this._project.init();
-      await this.watchGit();
+      if (!this._local) {
+        await this.watchGit();
+      }
     } catch (e) {
       throw Error(`Unable to start AEM: ${e.message}`);
     }

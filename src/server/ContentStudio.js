@@ -12,12 +12,14 @@
 import crypto from 'crypto';
 import path from 'path';
 import {
-  lstat, realpath, readFile, writeFile, rename, unlink,
+  lstat, realpath, readFile, writeFile, rename, unlink, mkdir,
 } from 'fs/promises';
 import { fileURLToPath } from 'url';
 import express from 'express';
 import { asyncHandler } from './BaseServer.js';
 import { CONTENT_DIR } from '../content/content-shared.js';
+import StudioBlocks from './StudioBlocks.js';
+import StudioPages from './StudioPages.js';
 
 const ROUTE = '/.aem/cli/studio';
 const ASSETS = fileURLToPath(new URL('../../packages/browser-injectables/src/', import.meta.url));
@@ -27,25 +29,87 @@ function fail(status, message) {
   throw Object.assign(new Error(message), { status });
 }
 
+const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio.css'];
+
 const SHELL = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AEM Content Studio</title>
+<title>AEM Studio</title>
 <link rel="stylesheet" href="${ROUTE}/studio.css">
 <script type="module" src="${ROUTE}/studio.js"></script></head>
-<body><header><strong>AEM Content Studio <small>Experimental</small></strong>
-<form id="page-form"><label for="page-path">Page</label>
-<input id="page-path" value="/" required><button>Open</button></form>
-<button id="reload" type="button">Reload latest</button>
-<button id="save" type="button" disabled>Save locally</button></header>
-<p id="status" role="status" aria-live="polite">Loading local content...</p>
-<main><section aria-label="Authoring document"><h1>Authoring document</h1>
-<p>Edit text in the document and block tables. Changes stay local until saved.</p>
-<iframe id="document" title="Editable authoring document" sandbox="allow-same-origin allow-scripts"></iframe>
-</section><section aria-label="Site preview"><h2>Site preview</h2>
-<p>The existing AEM server renders the last saved content.</p>
-<iframe id="preview" title="Rendered site preview" sandbox="allow-scripts allow-same-origin"></iframe>
-</section></main></body></html>`;
+<body class="studio"><header class="topbar">
+<div class="brand"><span class="mark" aria-hidden="true">A</span><strong>AEM Studio</strong></div>
+<form id="page-form" class="path-field"><label for="page-path" class="sr-only">Page path</label>
+<span data-icon="pages" aria-hidden="true"></span>
+<input id="page-path" value="/" required spellcheck="false" autocomplete="off">
+<button class="sr-only">Open</button></form>
+<span id="state" class="state" data-state="saved">Saved</span>
+<div class="actions">
+<button id="undo" type="button" class="icon-button" data-icon="undo" data-tip="Undo" aria-label="Undo" disabled></button>
+<button id="reload" type="button" class="icon-button" data-icon="refresh" data-tip="Reload from disk" aria-label="Reload from disk"></button>
+<button id="save" type="button" class="primary" data-tip="Save locally (⌘S)" disabled>Save</button></div></header>
+<div class="workspace">
+<nav class="rail" role="tablist" aria-label="Studio panels" aria-orientation="vertical">
+<button role="tab" type="button" id="tab-pages" aria-controls="panel-pages" aria-selected="false" tabindex="-1" data-icon="pages" data-tip="Pages" aria-label="Pages"></button>
+<button role="tab" type="button" id="tab-outline" aria-controls="panel-outline" aria-selected="true" data-icon="outline" data-tip="Outline" aria-label="Outline"></button>
+<button role="tab" type="button" id="tab-blocks" aria-controls="panel-blocks" aria-selected="false" tabindex="-1" data-icon="blocks" data-tip="Blocks" aria-label="Blocks"></button></nav>
+<aside class="sidebar">
+<section role="tabpanel" id="panel-pages" aria-labelledby="tab-pages" hidden>
+<div class="panel-head"><h2>Pages</h2>
+<button type="button" id="new-page-toggle" class="icon-button" data-icon="add" data-tip="New page" aria-label="New page" aria-expanded="false" aria-controls="new-page-form"></button></div>
+<form id="new-page-form" class="inline-form" hidden>
+<label for="new-page-path" class="sr-only">New page path</label>
+<input id="new-page-path" placeholder="/products/new-page" required spellcheck="false">
+<label class="check"><input id="new-page-copy" type="checkbox"> Copy current page</label>
+<button class="primary">Create</button></form>
+<div class="search"><span data-icon="search" aria-hidden="true"></span>
+<input id="page-search" type="search" placeholder="Search pages" aria-label="Search pages"></div>
+<ul id="page-list" class="list"></ul></section>
+<section role="tabpanel" id="panel-outline" aria-labelledby="tab-outline">
+<div class="panel-head"><h2>Outline</h2>
+<button id="add-section" type="button" class="icon-button" data-icon="add" data-tip="Add section" aria-label="Add section"></button></div>
+<ol id="outline" class="outline"></ol>
+<div id="inspector" class="inspector" hidden></div></section>
+<section role="tabpanel" id="panel-blocks" aria-labelledby="tab-blocks" hidden>
+<div class="panel-head"><h2>Blocks</h2>
+<button type="button" id="new-block-toggle" class="icon-button" data-icon="add" data-tip="New block" aria-label="New block" aria-expanded="false" aria-controls="new-block-form"></button>
+<button id="block-refresh" type="button" class="icon-button" data-icon="refresh" data-tip="Refresh catalog" aria-label="Refresh catalog"></button></div>
+<form id="new-block-form" class="inline-form" hidden>
+<label for="new-block-name" class="sr-only">New block name</label>
+<input id="new-block-name" placeholder="promo-banner" pattern="[a-z0-9]+(-[a-z0-9]+)*" required spellcheck="false">
+<p class="hint">Creates blocks/&lt;name&gt;/ with starter JS and CSS.</p>
+<button class="primary">Create</button></form>
+<div class="search"><span data-icon="search" aria-hidden="true"></span>
+<input id="block-search" type="search" placeholder="Search blocks" aria-label="Search blocks"></div>
+<div class="segmented" role="group" aria-label="Show blocks" id="block-filter">
+<button type="button" data-filter="all" aria-pressed="true">All</button>
+<button type="button" data-filter="project" aria-pressed="false">Project</button>
+<button type="button" data-filter="collection" aria-pressed="false">Collection</button></div>
+<p id="insert-target" class="hint target"><span data-icon="pin" aria-hidden="true"></span><span></span></p>
+<p id="block-feedback" class="hint" role="status" aria-live="polite"></p>
+<ul id="block-list" class="cards"></ul></section></aside>
+<section class="pane" aria-label="Authoring document">
+<div class="pane-bar" role="toolbar" aria-label="Text formatting" id="format-bar">
+<select id="format-block" aria-label="Text style"><option value="">Text style</option><option value="p">Paragraph</option>
+<option value="h1">Heading 1</option><option value="h2">Heading 2</option><option value="h3">Heading 3</option>
+<option value="h4">Heading 4</option></select><span class="divider"></span>
+<button type="button" class="icon-button" data-command="bold" data-icon="bold" data-tip="Bold" aria-label="Bold"></button>
+<button type="button" class="icon-button" data-command="italic" data-icon="italic" data-tip="Italic" aria-label="Italic"></button>
+<button type="button" class="icon-button" data-command="insertUnorderedList" data-icon="bullets" data-tip="Bulleted list" aria-label="Bulleted list"></button>
+<button type="button" class="icon-button" data-command="insertOrderedList" data-icon="numbers" data-tip="Numbered list" aria-label="Numbered list"></button>
+<span class="divider"></span>
+<button type="button" class="icon-button" data-command="createLink" data-icon="link" data-tip="Add link" aria-label="Add link"></button>
+<button type="button" class="icon-button" data-command="unlink" data-icon="unlink" data-tip="Remove link" aria-label="Remove link"></button></div>
+<iframe id="document" title="Editable authoring document" sandbox="allow-same-origin allow-scripts"></iframe></section>
+<section class="pane" aria-label="Site preview"><div class="pane-bar"><span class="pane-title">Preview</span>
+<div class="segmented icons" role="group" aria-label="Preview width" id="viewport">
+<button type="button" data-width="" aria-pressed="true" data-icon="desktop" data-tip="Desktop" aria-label="Desktop"></button>
+<button type="button" data-width="768" aria-pressed="false" data-icon="tablet" data-tip="Tablet" aria-label="Tablet"></button>
+<button type="button" data-width="390" aria-pressed="false" data-icon="mobile" data-tip="Mobile" aria-label="Mobile"></button></div>
+<a id="open-preview" class="icon-button" href="/" target="_blank" rel="noopener" data-icon="external" data-tip="Open in new tab" aria-label="Open in new tab"></a></div>
+<div class="stage"><iframe id="preview" title="Rendered site preview" sandbox="allow-scripts allow-same-origin"></iframe></div>
+</section></div>
+<div id="status" class="toast" role="status" aria-live="polite" hidden></div></body></html>`;
 
 export default class ContentStudio {
   constructor(project, server) {
@@ -53,6 +117,8 @@ export default class ContentStudio {
     this.server = server;
     this.token = crypto.randomBytes(32).toString('hex');
     this.pending = new Map();
+    this.blocks = new StudioBlocks(project);
+    this.pages = new StudioPages(project);
   }
 
   authorize(req) {
@@ -71,7 +137,7 @@ export default class ContentStudio {
     }
   }
 
-  async resolvePage(pagePath) {
+  async resolvePage(pagePath, { missing = false } = {}) {
     if (typeof pagePath !== 'string' || !pagePath.startsWith('/') || pagePath.includes('//')
       || /[\\?#%:]/.test(pagePath) || [...pagePath].some((char) => char.charCodeAt(0) < 32)) {
       fail(400, 'Use a page path such as / or /products.');
@@ -86,13 +152,24 @@ export default class ContentStudio {
     segments[segments.length - 1] += '.html';
     let file = await realpath(this.project.directory);
     // Reject symlinks at every level, including content/, for both reads and writes.
-    for (const segment of [CONTENT_DIR, ...segments]) {
+    for (const [index, segment] of [CONTENT_DIR, ...segments].entries()) {
       file = path.join(file, segment);
-      // eslint-disable-next-line no-await-in-loop
-      const stat = await lstat(file);
+      let stat;
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        stat = await lstat(file);
+      } catch (error) {
+        if (!missing || error.code !== 'ENOENT') {
+          throw error;
+        }
+        return path.join(file, ...segments.slice(index));
+      }
       if (stat.isSymbolicLink()) {
         fail(403, 'Studio cannot edit symbolic links.');
       }
+    }
+    if (missing) {
+      fail(409, `A page already exists at ${pagePath}.`);
     }
     if (!(await lstat(file)).isFile()) {
       fail(404, 'Local content page not found.');
@@ -112,8 +189,7 @@ export default class ContentStudio {
       fail(400, 'HTML and the original revision are required.');
     }
     const file = await this.resolvePage(pagePath);
-    const previous = this.pending.get(file) || Promise.resolve();
-    const saving = previous.catch(() => {}).then(async () => {
+    return this.queue(file, async () => {
       const original = await readFile(await this.resolvePage(pagePath), 'utf8');
       if (revisionOf(original) !== body.revision) {
         fail(409, 'The file changed outside Studio. Reload latest before editing again.');
@@ -132,14 +208,56 @@ export default class ContentStudio {
       }
       return { revision: revisionOf(body.html) };
     });
-    this.pending.set(file, saving);
-    try {
-      return await saving;
-    } finally {
-      if (this.pending.get(file) === saving) {
+  }
+
+  queue(file, task) {
+    const previous = this.pending.get(file) || Promise.resolve();
+    const running = previous.catch(() => {}).then(task);
+    this.pending.set(file, running);
+    return running.finally(() => {
+      if (this.pending.get(file) === running) {
         this.pending.delete(file);
       }
+    });
+  }
+
+  async create(body) {
+    const pagePath = body?.path;
+    let html;
+    if (body?.from) {
+      ({ html } = await this.read(body.from));
+    } else {
+      const name = (pagePath || '').split('/').filter(Boolean).pop() || 'Home';
+      const title = name.split('-').map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')
+        .replace(/[<>&"]/g, '');
+      html = `<body><main><div><h1>${title}</h1><p>Start writing here.</p></div></main></body>\n`;
     }
+    const file = await this.resolvePage(pagePath, { missing: true });
+    await mkdir(path.dirname(file), { recursive: true });
+    // Re-check after creating folders so a concurrently added link is never followed.
+    await this.resolvePage(pagePath, { missing: true });
+    await writeFile(file, html, { flag: 'wx' }).catch((error) => {
+      if (error.code === 'EEXIST') {
+        fail(409, `A page already exists at ${pagePath}.`);
+      }
+      throw error;
+    });
+    return { path: pagePath, revision: revisionOf(html) };
+  }
+
+  async remove(pagePath, body) {
+    if (typeof body?.revision !== 'string') {
+      fail(400, 'The current page revision is required.');
+    }
+    const file = await this.resolvePage(pagePath);
+    return this.queue(file, async () => {
+      const current = await readFile(await this.resolvePage(pagePath), 'utf8');
+      if (revisionOf(current) !== body.revision) {
+        fail(409, 'The file changed outside Studio. Reload latest before deleting it.');
+      }
+      await unlink(file);
+      return { path: pagePath, removed: true };
+    });
   }
 
   setup(app) {
@@ -159,14 +277,14 @@ export default class ContentStudio {
       }
     });
     router.get('/', (req, res) => res.type('html').send(SHELL));
-    for (const name of ['studio.js', 'studio.css']) {
+    for (const name of ASSET_FILES) {
       router.get(`/${name}`, (req, res) => res.sendFile(path.join(ASSETS, name)));
     }
     router.get('/session', (req, res) => res.json({ token: this.token }));
     router.get('/page', asyncHandler(async (req, res) => {
       res.json(await this.read(req.query.path));
     }));
-    router.put('/page', (req, res, next) => {
+    const mutation = (req, res, next) => {
       if (req.get('x-aem-studio-token') !== this.token) {
         res.status(401).json({ message: 'Missing or invalid Studio session token.' });
       } else if (!req.is('application/json')) {
@@ -174,8 +292,41 @@ export default class ContentStudio {
       } else {
         next();
       }
-    }, express.json({ limit: '2mb' }), asyncHandler(async (req, res) => {
+    };
+    router.put('/page', mutation, express.json({ limit: '2mb' }), asyncHandler(async (req, res) => {
       res.json(await this.save(req.query.path, req.body));
+    }));
+    const json = express.json({ limit: '2mb' });
+    router.get('/pages', asyncHandler(async (req, res) => {
+      res.json({ pages: await this.pages.list() });
+    }));
+    router.post('/pages', mutation, json, asyncHandler(async (req, res) => {
+      res.status(201).json(await this.create(req.body));
+    }));
+    router.delete('/page', mutation, json, asyncHandler(async (req, res) => {
+      res.json(await this.remove(req.query.path, req.body));
+    }));
+    router.get('/blocks', asyncHandler(async (req, res) => {
+      res.json(await this.blocks.list());
+    }));
+    router.post('/blocks', mutation, json, asyncHandler(async (req, res) => {
+      res.status(201).json(await this.blocks.create(String(req.body?.name || '')));
+    }));
+    router.get('/blocks/:name/sample', asyncHandler(async (req, res) => {
+      res.json(await this.blocks.sample(req.params.name, req.query.source || 'project'));
+    }));
+    // Like GET, but also copies collection images next to the open page.
+    router.post('/blocks/:name/sample', mutation, json, asyncHandler(async (req, res) => {
+      const page = await this.resolvePage(req.body?.page);
+      res.json(await this.blocks.sample(req.params.name, req.body?.source || 'project', {
+        mediaDirectory: path.dirname(page),
+      }));
+    }));
+    router.post('/blocks/:name/install', mutation, json, asyncHandler(async (req, res) => {
+      res.json(await this.blocks.install(req.params.name));
+    }));
+    router.delete('/blocks/:name', mutation, json, asyncHandler(async (req, res) => {
+      res.json(await this.blocks.remove(req.params.name));
     }));
     router.use((req, res) => res.status(404).json({ message: 'Studio route not found.' }));
     // eslint-disable-next-line no-unused-vars
