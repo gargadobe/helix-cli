@@ -141,6 +141,7 @@ export function initPages(studio) {
     if (removed) {
       await refresh();
       const next = pages.find((page) => !page.fragment) || pages[0];
+      studio.clear();
       if (!next || !(await studio.open(next.path, { force: true }))) {
         studio.message(`Deleted ${target}. Create a page to continue editing.`);
       } else {

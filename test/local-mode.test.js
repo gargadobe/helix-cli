@@ -53,7 +53,7 @@ describe('Local-first development', () => {
     assert.match(await (await fetch(`${base}/index.plain.html`)).text(), /Card text/);
     assert.equal((await fetch(`${base}/scripts.js`)).status, 200);
     assert.equal((await fetch(`${base}/missing`)).status, 404);
-    assert.match(await (await fetch(`${base}/.aem/cli/studio`)).text(), /AEM Content Studio/);
+    assert.match(await (await fetch(`${base}/.aem/cli/studio`)).text(), /AEM Studio/);
     assert.equal(command.project.proxyUrl, null);
   });
 

@@ -92,14 +92,17 @@ function collectMedia(node, found = new Map()) {
   for (const key of ['src', 'srcSet']) {
     const value = node.properties?.[key];
     if (typeof value === 'string') {
-      try {
-        const url = new URL(value);
-        const file = url.pathname.split('/').pop();
-        if (url.origin === SAMPLE_ORIGIN && MEDIA.test(file)) {
-          found.set(value, { file, original: `${url.origin}${url.pathname}`, search: url.search });
+      for (const candidate of key === 'srcSet' ? value.split(',') : [value]) {
+        const [address] = candidate.trim().split(/\s+/);
+        try {
+          const url = new URL(address);
+          const file = url.pathname.split('/').pop();
+          if (url.origin === SAMPLE_ORIGIN && MEDIA.test(file)) {
+            found.set(address, { file, original: `${url.origin}${url.pathname}`, search: url.search });
+          }
+        } catch {
+          // Non-absolute URLs are not collection media.
         }
-      } catch {
-        // Not a single absolute URL; leave it untouched.
       }
     }
   }
@@ -110,7 +113,13 @@ function collectMedia(node, found = new Map()) {
 function rewriteMedia(node, local) {
   for (const key of ['src', 'srcSet']) {
     const value = node.properties?.[key];
-    if (local.has(value)) {
+    if (key === 'srcSet' && typeof value === 'string') {
+      // eslint-disable-next-line no-param-reassign
+      node.properties[key] = value.split(',').map((candidate) => {
+        const [address, ...descriptor] = candidate.trim().split(/\s+/);
+        return [local.get(address) || address, ...descriptor].join(' ');
+      }).join(', ');
+    } else if (local.has(value)) {
       // eslint-disable-next-line no-param-reassign
       node.properties[key] = local.get(value);
     }
@@ -207,13 +216,14 @@ export default class StudioBlocks {
 
   async catalog() {
     if (!this.catalogPromise) {
-      this.catalogPromise = fetchText(`https://api.github.com/repos/${REPOSITORY}/git/trees/${COLLECTION_REF}?recursive=1`)
+      this.catalogPromise = fs.readFile(new URL('./studio-collection.json', import.meta.url), 'utf8')
         .then((text) => {
-          const tree = JSON.parse(text);
-          if (tree.truncated || !Array.isArray(tree.tree)) {
+          const catalog = JSON.parse(text);
+          if (catalog.ref !== COLLECTION_REF || catalog.repository !== REPOSITORY
+            || !Array.isArray(catalog.files)) {
             fail(502, 'The block collection catalog is incomplete.');
           }
-          return tree.tree.filter((entry) => entry.type === 'blob' && entry.mode !== '120000');
+          return catalog.files.map((file) => ({ path: file, type: 'blob', mode: '100644' }));
         }).catch((error) => {
           this.catalogPromise = null;
           throw error;
@@ -232,16 +242,19 @@ export default class StudioBlocks {
   /**
    * Lists project and collection blocks together, with local usage for each block.
    */
-  async list() {
+  async list(source = 'all') {
+    if (!['all', 'project', 'collection'].includes(source)) {
+      fail(400, 'Choose all, project or collection blocks.');
+    }
     const [installed, usage] = await Promise.all([this.projectBlocks(), this.pages.usage()]);
     let collection = [];
     let collectionError = null;
     try {
-      collection = await this.collectionNames();
+      collection = source === 'project' ? [] : await this.collectionNames();
     } catch (error) {
       collectionError = `Adobe block collection unavailable: ${error.message}`;
     }
-    const names = new Set([...installed, ...collection]);
+    const names = new Set(source === 'collection' ? collection : [...installed, ...collection]);
     const blocks = await Promise.all([...names].sort().map(async (name) => {
       const inProject = installed.includes(name);
       const block = this.summary(name, { inProject, inCollection: collection.includes(name) });

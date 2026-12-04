@@ -16,7 +16,6 @@ import StudioBlocks, { COLLECTION_REF } from '../src/server/StudioBlocks.js';
 import { Nock, createTestRoot } from './utils.js';
 
 const RAW = `/adobe/aem-block-collection/${COLLECTION_REF}`;
-const TREE = `/repos/adobe/aem-block-collection/git/trees/${COLLECTION_REF}?recursive=1`;
 const files = [
   'blocks/accordion/accordion.js', 'blocks/accordion/accordion.css',
   'blocks/carousel/carousel.js', 'blocks/carousel/carousel.css', 'scripts/placeholders.js',
@@ -28,9 +27,7 @@ describe('Studio block catalog', () => {
   let nock;
 
   function catalog() {
-    nock('https://api.github.com').get(TREE).reply(200, {
-      tree: files.map((file) => ({ path: file, type: 'blob', mode: '100644' })),
-    });
+    blocks.catalogPromise = Promise.resolve(files.map((file) => ({ path: file, type: 'blob', mode: '100644' })));
   }
 
   beforeEach(async () => {
@@ -50,7 +47,7 @@ describe('Studio block catalog', () => {
 
   it('discovers project blocks without network access and ignores symbolic links', async () => {
     await fs.symlink(path.join(root, 'blocks/custom'), path.join(root, 'blocks/linked'));
-    assert.deepEqual((await blocks.list('project')).map((block) => block.name), ['custom']);
+    assert.deepEqual((await blocks.list('project')).blocks.map((block) => block.name), ['custom']);
     const sample = await blocks.sample('custom', 'project');
     assert.equal(sample.starter, true);
     assert.match(sample.html, /class="custom"/);
@@ -60,9 +57,20 @@ describe('Studio block catalog', () => {
     catalog();
     await fs.mkdir(path.join(root, 'blocks/accordion'));
     await fs.writeFile(path.join(root, 'blocks/accordion/accordion.js'), 'Local accordion');
-    const entries = await blocks.list('collection');
+    const { blocks: entries } = await blocks.list('collection');
     assert.deepEqual(entries.map((block) => [block.name, block.installed]), [['accordion', true], ['carousel', false]]);
     await blocks.list('collection');
+  });
+
+  it('discovers the bundled pinned collection without network access', async () => {
+    const result = await blocks.list('collection');
+    assert.equal(result.collectionError, null);
+    assert.deepEqual(result.blocks.map(({ name }) => name), [
+      'accordion', 'cards', 'carousel', 'columns', 'embed', 'footer', 'form', 'fragment',
+      'header', 'hero', 'modal', 'quote', 'search', 'table', 'tabs', 'video',
+    ]);
+    assert.match(result.blocks[0].sourceUrl, new RegExp(COLLECTION_REF));
+    assert.strictEqual(await blocks.catalog(), await blocks.catalog());
   });
 
   it('installs shared helpers privately without overwriting the project runtime', async () => {
@@ -78,7 +86,7 @@ describe('Studio block catalog', () => {
     assert.match(await fs.readFile(path.join(root, 'blocks/carousel/_collection/scripts/placeholders.js'), 'utf8'), /\.\.\/\.\.\/\.\.\/\.\.\/scripts\/aem.js/);
     assert.equal(await fs.readFile(path.join(root, 'scripts/aem.js'), 'utf8'), 'Project runtime');
     assert.equal(await fs.readFile(path.join(root, 'blocks/carousel/LICENSE'), 'utf8'), 'Apache License');
-    assert.equal((await blocks.list('project')).some((block) => block.name === 'carousel'), true);
+    assert.equal((await blocks.list('project')).blocks.some((block) => block.name === 'carousel'), true);
     assert.equal((await fs.readdir(path.join(root, 'blocks'))).some((name) => name.startsWith('.aem-install')), false);
   });
 
@@ -102,6 +110,7 @@ describe('Studio block catalog', () => {
   });
 
   it('uses official samples without active markup and resolves media against their origin', async () => {
+    catalog();
     nock('https://main--aem-block-collection--adobe.aem.page')
       .get('/block-collection/accordion.plain.html')
       .reply(200, '<div><div class="accordion"><div><div><p id="example" onclick="bad()">Title</p></div><div><img src="/media.png"><script>bad()</script></div></div></div></div>');
@@ -109,5 +118,95 @@ describe('Studio block catalog', () => {
     assert.equal(sample.starter, false);
     assert.match(sample.html, /https:\/\/main--aem-block-collection--adobe.aem.page\/media.png/);
     assert.doesNotMatch(sample.html, /onclick|<script|id="example"/);
+  });
+
+  it('keeps project blocks usable when the catalog fails, then retries discovery', async () => {
+    const original = blocks.catalog;
+    blocks.catalog = async () => {
+      throw new Error('Catalog unreadable');
+    };
+    const unavailable = await blocks.list();
+    assert.deepEqual(unavailable.blocks.map(({ name }) => name), ['custom']);
+    assert.match(unavailable.collectionError, /unavailable/);
+    blocks.catalog = original;
+    catalog();
+    assert.equal((await blocks.list()).blocks.length, 3);
+  });
+
+  it('creates editable custom code and refuses overwrites and system block names', async () => {
+    const created = await blocks.create('promo-banner');
+    assert.equal(created.inProject, true);
+    assert.match(created.editorUrl, /^vscode:\/\/file/);
+    assert.match(await fs.readFile(path.join(root, 'blocks/promo-banner/promo-banner.js'), 'utf8'), /export default function decorate/);
+    assert.match(await fs.readFile(path.join(root, 'blocks/promo-banner/promo-banner.css'), 'utf8'), /\.promo-banner/);
+    await assert.rejects(blocks.create('promo-banner'), { status: 409 });
+    await assert.rejects(blocks.create('header'), { status: 400 });
+    await assert.rejects(blocks.create('../escape'), { status: 400 });
+    await blocks.remove('promo-banner');
+    await assert.rejects(blocks.remove('promo-banner'), { status: 404 });
+    await assert.rejects(blocks.remove('footer'), { status: 409 });
+  });
+
+  it('reuses authored blocks with media and links resolved against their source page', async () => {
+    await fs.mkdir(path.join(root, 'content/products'), { recursive: true });
+    await fs.writeFile(path.join(root, 'content/products/index.html'), `<main><div>
+      <div class="custom wide"><div><div><picture>
+      <source srcset="./media_a.webp 1x, ./media_b.webp 2x, javascript:bad() 3x">
+      <img src="./media_a.webp" onerror="bad()"></picture>
+      <a href="./details">Details</a><script>bad()</script></div></div></div></div></main>`);
+    const sample = await blocks.sample('custom', 'project');
+    assert.equal(sample.from, '/products/');
+    assert.match(sample.html, /src="\/products\/media_a.webp"/);
+    assert.match(sample.html, /srcset="\/products\/media_a.webp 1x, \/products\/media_b.webp 2x"/);
+    assert.match(sample.html, /href="\/products\/details"/);
+    assert.doesNotMatch(sample.html, /onerror|javascript:|<script/);
+    const result = await blocks.list('project');
+    assert.deepEqual(result.blocks[0].usage, ['/products/']);
+    await assert.rejects(blocks.remove('custom'), { status: 409 });
+  });
+
+  it('does not delete code imported by another block', async () => {
+    await blocks.create('dependent');
+    await fs.writeFile(path.join(root, 'blocks/dependent/dependent.js'), "import '../custom/custom.js';");
+    await assert.rejects(blocks.remove('custom'), /depends on custom/);
+    await blocks.remove('dependent');
+    await blocks.remove('custom');
+  });
+
+  it('uses starter content when a collection sample is missing', async () => {
+    catalog();
+    nock('https://main--aem-block-collection--adobe.aem.page')
+      .get('/block-collection/accordion.plain.html').reply(404);
+    assert.equal((await blocks.sample('accordion', 'collection')).starter, true);
+    await assert.rejects(blocks.sample('unknown', 'collection'), { status: 404 });
+    await assert.rejects(blocks.sample('custom', 'other'), { status: 400 });
+  });
+
+  it('localizes collection media and keeps the original URL when an image is unavailable', async () => {
+    catalog();
+    const origin = 'https://main--aem-block-collection--adobe.aem.page';
+    const mediaDirectory = path.join(root, 'content');
+    await fs.mkdir(mediaDirectory);
+    nock(origin).get('/block-collection/accordion.plain.html').reply(200, `<div class="accordion">
+      <div><div><picture><source srcset="/media_abc.webp?width=750 750w, /media_abc.webp?width=1500 1500w">
+      <img src="/media_abc.webp?width=750"></picture><img src="/media_def.png"></div></div></div>`);
+    nock(origin).get('/media_abc.webp').reply(200, 'image bytes');
+    nock(origin).get('/media_def.png').reply(404);
+    const sample = await blocks.sample('accordion', 'collection', { mediaDirectory });
+    assert.equal(sample.media, 2);
+    assert.match(sample.html, /src=".\/media_abc.webp\?width=750"/);
+    assert.match(sample.html, /srcset=".\/media_abc.webp\?width=750 750w, .\/media_abc.webp\?width=1500 1500w"/);
+    assert.match(sample.html, /https:\/\/main--aem-block-collection--adobe.aem.page\/media_def.png/);
+    assert.equal(await fs.readFile(path.join(mediaDirectory, 'media_abc.webp'), 'utf8'), 'image bytes');
+  });
+
+  it('ignores hidden content and symbolic links when calculating usage', async () => {
+    await fs.mkdir(path.join(root, 'content/.hidden'), { recursive: true });
+    await fs.writeFile(path.join(root, 'content/.hidden/secret.html'), '<main>Hidden</main>');
+    await fs.symlink(path.join(root, 'blocks'), path.join(root, 'content/link'));
+    assert.deepEqual((await blocks.list('project')).blocks[0].usage, []);
+    await fs.rename(path.join(root, 'content'), path.join(root, 'authored'));
+    await fs.symlink(path.join(root, 'authored'), path.join(root, 'content'));
+    assert.deepEqual(await blocks.pages.list(), []);
   });
 });

@@ -9,8 +9,13 @@
  * OF ANY KIND, either express or implied. See the License for the specific language
  * governing permissions and limitations under the License.
  */
+/* global KeyboardEvent */
 // eslint-disable-next-line import/no-unresolved
 import { assert } from '@esm-bundle/chai';
+import {
+  addColumn, addRow, blockInfo, columnCount, removeColumn, rowsOf,
+  sectionStyle, setSectionStyle, toDiv, toTable,
+} from '../src/studio-model.js';
 
 describe('Local content Studio browser', () => {
   let frame;
@@ -127,5 +132,206 @@ describe('Local content Studio browser', () => {
     assert.equal(input.value, originalPath);
     assert.equal(editor.querySelector('p').textContent, 'Original');
     assert.isTrue(doc.querySelector('#save').disabled);
+  });
+
+  it('resolves nested page images without a base element or loss on save', async () => {
+    frame.contentWindow.model = {
+      html: '<main><p>Nested media</p><picture><source srcset="./small.webp 1x, ../large.webp 2x"><img src="./photo.webp"></picture></main>',
+      revision: 'nested-media',
+    };
+    doc.querySelector('#page-path').value = '/products/details';
+    doc.querySelector('#page-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await waitFor(() => doc.querySelector('#document').contentDocument.body.textContent.includes('Nested media')
+      && !doc.querySelector('#reload').disabled);
+    const current = doc.querySelector('#document').contentDocument;
+    assert.isNull(current.querySelector('base'));
+    assert.equal(current.querySelector('img').getAttribute('src'), '/products/photo.webp');
+    assert.equal(current.querySelector('source').getAttribute('srcset'), '/products/small.webp 1x, /large.webp 2x');
+    editor = current.body;
+    edit('Saved nested media');
+    doc.querySelector('#save').click();
+    await waitFor(() => doc.querySelector('#save').disabled);
+    assert.include(frame.contentWindow.model.html, 'src="/products/photo.webp"');
+  });
+
+  it('inserts a block as an authoring table and undoes the entire structural edit', async () => {
+    await waitFor(() => doc.querySelector('.card .primary'));
+    doc.querySelector('.card .primary').click();
+    await waitFor(() => editor.querySelectorAll('table').length === 2);
+    assert.equal(editor.querySelectorAll(':scope > div').length, 2);
+    assert.equal(editor.querySelectorAll('table')[1].rows[1].cells[0].textContent, 'Original');
+    assert.isFalse(doc.querySelector('#undo').disabled);
+    doc.querySelector('#undo').click();
+    assert.equal(editor.querySelectorAll('table').length, 1);
+    doc.querySelector('#save').click();
+    await waitFor(() => doc.querySelector('#save').disabled);
+    assert.notInclude(frame.contentWindow.model.html, 'data-studio-selected');
+  });
+
+  it('adds and duplicates a section without losing its contents, then restores it with Undo', async () => {
+    doc.querySelector('#add-section').click();
+    assert.equal(editor.children.length, 2);
+    const duplicate = doc.querySelector('[aria-label="Duplicate Section 2"]');
+    duplicate.click();
+    assert.equal(editor.children.length, 3);
+    assert.equal(editor.lastElementChild.textContent, 'New section');
+    doc.querySelector('[aria-label="Delete Section 3"]').click();
+    assert.equal(editor.children.length, 2);
+    doc.querySelector('#undo').click();
+    assert.equal(editor.children.length, 3);
+  });
+
+  it('keeps table and div block rows, columns, variants and section metadata compatible', () => {
+    const table = editor.querySelector('table');
+    addRow(table);
+    addColumn(table);
+    assert.equal(rowsOf(table).length, 2);
+    assert.equal(columnCount(table), 2);
+    assert.equal(table.rows[0].cells[0].colSpan, 2);
+    const block = toDiv(table, editor.ownerDocument);
+    assert.equal(blockInfo(block).name, 'hero');
+    assert.equal(rowsOf(block).length, 2);
+    assert.isTrue(removeColumn(block));
+    assert.isFalse(removeColumn(block));
+    const restored = toTable(block, editor.ownerDocument);
+    assert.equal(restored.rows[1].cells[0].textContent, 'Original');
+    const section = table.parentElement;
+    setSectionStyle(section, 'dark, wide', true);
+    assert.equal(sectionStyle(section), 'dark, wide');
+    setSectionStyle(section, '', true);
+    assert.equal(sectionStyle(section), '');
+    assert.equal(section.querySelectorAll('table').length, 1);
+  });
+
+  it('creates a page and opens it without keeping the old document selection', async () => {
+    doc.querySelector('#new-page-path').value = 'My New Page';
+    doc.querySelector('#new-page-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await waitFor(() => doc.querySelector('#page-path').value === '/my-new-page'
+      && !doc.querySelector('#reload').disabled);
+    assert.equal(doc.querySelector('#document').contentDocument.querySelector('h1').textContent, 'New page');
+    assert.equal(doc.querySelector('#state').textContent, 'Saved locally');
+  });
+
+  it('clears the editor after deleting its last page instead of allowing stale saves', async () => {
+    await waitFor(() => doc.querySelector('#page-list .row-action'));
+    frame.contentWindow.discard = true;
+    doc.querySelector('#page-list .row-action').click();
+    await waitFor(() => frame.contentWindow.deleted && doc.querySelector('#state').textContent === 'No page');
+    assert.isTrue(doc.querySelector('#save').disabled);
+    assert.isTrue(doc.querySelector('#reload').disabled);
+    await waitFor(() => doc.querySelector('#document').contentDocument.body.textContent.includes('Your next page'));
+    assert.isFalse(doc.querySelector('#document').contentDocument.body.isContentEditable);
+  });
+
+  it('supports keyboard panel navigation and save shortcuts inside the editor', async () => {
+    doc.querySelector('#tab-pages').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    assert.equal(doc.activeElement.id, 'tab-outline');
+    assert.equal(doc.querySelector('#tab-outline').getAttribute('aria-selected'), 'true');
+    edit('Keyboard save');
+    editor.ownerDocument.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true }));
+    await waitFor(() => doc.querySelector('#save').disabled);
+    assert.include(frame.contentWindow.model.html, 'Keyboard save');
+  });
+
+  it('opens the same AI workspace from both launchers with current page context', async () => {
+    let context;
+    doc.addEventListener('aem-studio:agent-open', (event) => {
+      context = event.detail;
+    });
+    doc.querySelector('#open-ai').click();
+    assert.isFalse(doc.querySelector('#panel-ai').hidden);
+    assert.equal(doc.querySelector('#tab-ai').getAttribute('aria-selected'), 'true');
+    assert.equal(doc.activeElement.id, 'ai-heading');
+    assert.equal(context.path, doc.querySelector('#page-path').value);
+    assert.equal(context.revision, 'original');
+    assert.isFalse(context.dirty);
+    assert.equal(doc.querySelector('#agent-page').textContent, context.path);
+    doc.querySelector('#tab-pages').click();
+    assert.equal(doc.querySelector('#open-ai').getAttribute('aria-expanded'), 'false');
+    edit('Agent context keeps unsaved work');
+    doc.querySelector('#tab-ai').click();
+    assert.equal(doc.querySelector('#open-ai').getAttribute('aria-expanded'), 'true');
+    assert.isTrue(context.dirty);
+    assert.equal(editor.querySelector('p').textContent, 'Agent context keeps unsaved work');
+    await waitFor(() => doc.querySelector('#agent-status').textContent === '1 local agent found');
+    assert.include(doc.querySelector('#agent-list').textContent, 'GitHub Copilot');
+    assert.notInclude(doc.querySelector('#agent-list').textContent, 'Claude Code');
+  });
+
+  it('handles agent discovery failures and refreshes the actual local inventory', async () => {
+    frame.contentWindow.agentFailure = true;
+    doc.querySelector('#tab-ai').click();
+    await waitFor(() => doc.querySelector('#agent-status').textContent === 'Discovery unavailable');
+    assert.include(doc.querySelector('#agent-list').textContent, 'Discovery failed');
+    frame.contentWindow.agentFailure = false;
+    frame.contentWindow.agents = [];
+    doc.querySelector('#agent-refresh').click();
+    await waitFor(() => doc.querySelector('#agent-status').textContent === '0 local agents found');
+    assert.include(doc.querySelector('#agent-list').textContent, 'No supported CLI found');
+    assert.isFalse(doc.querySelector('#agent-refresh').disabled);
+  });
+
+  it('sends a real conversation request and refreshes the authored page for follow-ups', async () => {
+    doc.querySelector('#tab-ai').click();
+    await waitFor(() => doc.querySelector('#agent-list button'));
+    doc.querySelector('#agent-list button').click();
+    await waitFor(() => !doc.querySelector('#agent-send').disabled);
+    doc.querySelector('#agent-prompt').value = 'Change the heading';
+    doc.querySelector('#agent-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await waitFor(() => frame.contentWindow.sentPrompt);
+    assert.equal(frame.contentWindow.sentPrompt.text, 'Change the heading');
+    assert.equal(frame.contentWindow.sentPrompt.page, doc.querySelector('#page-path').value);
+    await waitFor(() => doc.querySelector('#agent-log').textContent.includes('Changed the page'));
+    assert.isNull(doc.querySelector('#agent-log img'));
+    frame.contentWindow.model = { html: '<main><div><h1>Agent updated page</h1></div></main>', revision: 'agent-edit' };
+    frame.contentWindow.agentState.state = 'ready';
+    frame.contentWindow.agentState.turn = 1;
+    await waitFor(() => doc.querySelector('#document').contentDocument.querySelector('h1')?.textContent === 'Agent updated page');
+    assert.isTrue(doc.querySelector('#save').disabled);
+    assert.isFalse(doc.querySelector('#agent-send').disabled);
+    doc.querySelector('#agent-prompt').value = 'Make it shorter';
+    doc.querySelector('#agent-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await waitFor(() => frame.contentWindow.sentPrompt.text === 'Make it shorter');
+    doc.querySelector('#agent-disconnect').click();
+    await waitFor(() => doc.querySelector('#agent-connection').textContent === 'Disconnected');
+  });
+
+  it('requires explicit tool approval and preserves dirty editor text after an agent turn', async () => {
+    doc.querySelector('#tab-ai').click();
+    await waitFor(() => doc.querySelector('#agent-list button'));
+    doc.querySelector('#agent-list button').click();
+    await waitFor(() => !doc.querySelector('#agent-send').disabled);
+    edit('Keep unsaved browser work');
+    frame.contentWindow.agentState.permissions = [{
+      id: 'approval-1',
+      tool: { kind: 'edit', rawInput: { path: 'content/index.html' } },
+      options: [{ optionId: 'once', name: 'Allow', kind: 'allow_once' }],
+    }];
+    await waitFor(() => doc.querySelector('#agent-permissions button'));
+    assert.isUndefined(frame.contentWindow.agentApproval);
+    doc.querySelector('#agent-permissions button').click();
+    await waitFor(() => frame.contentWindow.agentApproval);
+    assert.equal(frame.contentWindow.agentApproval.optionId, 'once');
+    frame.contentWindow.agentState.turn = 1;
+    await waitFor(() => doc.querySelector('#status').textContent.includes('unsaved edits are preserved'));
+    assert.equal(editor.querySelector('p').textContent, 'Keep unsaved browser work');
+    doc.querySelector('#agent-disconnect').click();
+  });
+
+  it('does not revive a disconnected conversation when an older poll returns late', async () => {
+    doc.querySelector('#tab-ai').click();
+    await waitFor(() => doc.querySelector('#agent-list button'));
+    doc.querySelector('#agent-list button').click();
+    await waitFor(() => !doc.querySelector('#agent-send').disabled);
+    frame.contentWindow.holdAgentState = true;
+    await waitFor(() => frame.contentWindow.releaseAgentState);
+    doc.querySelector('#agent-disconnect').click();
+    await waitFor(() => doc.querySelector('#agent-connection').textContent === 'Disconnected');
+    frame.contentWindow.releaseAgentState();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 30);
+    });
+    assert.equal(doc.querySelector('#agent-connection').textContent, 'Disconnected');
+    assert.isTrue(doc.querySelector('#agent-send').disabled);
   });
 });

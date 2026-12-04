@@ -68,20 +68,39 @@ export function sanitize(node, base) {
         delete properties[key];
       }
     }
-    for (const key of ['src', 'href', 'srcSet']) {
+    const resolveUrl = (value) => {
+      const local = base?.startsWith('/');
+      const url = new URL(value, local ? `http://studio.local${base}` : base || 'http://localhost/');
+      if (!PROTOCOLS.includes(url.protocol)) {
+        throw new Error('unsupported protocol');
+      }
+      if (!base) {
+        return value;
+      }
+      return local && url.origin === 'http://studio.local'
+        ? `${url.pathname}${url.search}${url.hash}` : url.href;
+    };
+    for (const key of ['src', 'href']) {
       if (typeof properties[key] === 'string') {
         try {
-          const url = new URL(properties[key], base || 'http://localhost/');
-          if (!PROTOCOLS.includes(url.protocol)) {
-            throw new Error('unsupported protocol');
-          }
-          if (base) {
-            properties[key] = url.href;
-          }
+          properties[key] = resolveUrl(properties[key]);
         } catch {
           delete properties[key];
         }
       }
+    }
+    if (typeof properties.srcSet === 'string') {
+      properties.srcSet = properties.srcSet.split(',').flatMap((candidate) => {
+        const [url, descriptor, ...extra] = candidate.trim().split(/\s+/);
+        try {
+          if (extra.length || (descriptor && !/^(?:\d+w|(?:\d*\.)?\d+x)$/.test(descriptor))) {
+            return [];
+          }
+          return [[resolveUrl(url), descriptor].filter(Boolean).join(' ')];
+        } catch {
+          return [];
+        }
+      }).join(', ');
     }
   }
   const children = node.children?.filter((child) => !ACTIVE.has(child.tagName))
@@ -173,7 +192,9 @@ export default class StudioPages {
     for (const page of await this.scan()) {
       for (const { name, node } of page.blocks) {
         if (!usage.has(name)) {
-          usage.set(name, { pages: new Set(), sample: toHtml(sanitize(node)), from: page.path });
+          usage.set(name, {
+            pages: new Set(), sample: toHtml(sanitize(node, page.path)), from: page.path,
+          });
         }
         usage.get(name).pages.add(page.path);
       }

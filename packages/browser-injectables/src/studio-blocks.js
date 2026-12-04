@@ -262,6 +262,13 @@ export function initBlockPicker(studio) {
     say('Loading blocks…');
     refreshButton.disabled = true;
     try {
+      const local = await studio.request(`${studio.route}/blocks?source=project`);
+      if (current !== generation) {
+        return;
+      }
+      ({ blocks } = local);
+      render();
+      say(`${blocks.length} in project · Checking Adobe collection…`);
       const result = await studio.request(`${studio.route}/blocks`);
       if (current !== generation) {
         return;

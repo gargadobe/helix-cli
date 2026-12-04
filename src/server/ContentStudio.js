@@ -20,6 +20,8 @@ import { asyncHandler } from './BaseServer.js';
 import { CONTENT_DIR } from '../content/content-shared.js';
 import StudioBlocks from './StudioBlocks.js';
 import StudioPages from './StudioPages.js';
+import discoverAgents from './StudioAgents.js';
+import StudioAgentBridge from './StudioAgentBridge.js';
 
 const ROUTE = '/.aem/cli/studio';
 const ASSETS = fileURLToPath(new URL('../../packages/browser-injectables/src/', import.meta.url));
@@ -29,7 +31,7 @@ function fail(status, message) {
   throw Object.assign(new Error(message), { status });
 }
 
-const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio.css'];
+const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio.css'];
 
 const SHELL = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -43,16 +45,21 @@ const SHELL = `<!doctype html>
 <span data-icon="pages" aria-hidden="true"></span>
 <input id="page-path" value="/" required spellcheck="false" autocomplete="off">
 <button class="sr-only">Open</button></form>
-<span id="state" class="state" data-state="saved">Saved</span>
+<span id="state" class="state" data-state="empty" role="status">No page</span>
 <div class="actions">
+<div class="segmented view-switch" role="group" aria-label="Workspace view">
+<button type="button" data-view="edit" aria-pressed="true">Edit</button>
+<button type="button" data-view="preview" aria-pressed="false">Preview</button></div>
 <button id="undo" type="button" class="icon-button" data-icon="undo" data-tip="Undo" aria-label="Undo" disabled></button>
 <button id="reload" type="button" class="icon-button" data-icon="refresh" data-tip="Reload from disk" aria-label="Reload from disk"></button>
-<button id="save" type="button" class="primary" data-tip="Save locally (⌘S)" disabled>Save</button></div></header>
+<button id="save" type="button" class="primary" data-tip="Save locally (⌘S)" aria-label="Save" disabled>Save</button>
+<button id="open-ai" type="button" class="icon-button ai-launcher" data-icon="sparkles" data-tip="AI workspace" aria-label="Open AI workspace" aria-controls="panel-ai" aria-expanded="false"></button></div></header>
 <div class="workspace">
 <nav class="rail" role="tablist" aria-label="Studio panels" aria-orientation="vertical">
 <button role="tab" type="button" id="tab-pages" aria-controls="panel-pages" aria-selected="false" tabindex="-1" data-icon="pages" data-tip="Pages" aria-label="Pages"></button>
 <button role="tab" type="button" id="tab-outline" aria-controls="panel-outline" aria-selected="true" data-icon="outline" data-tip="Outline" aria-label="Outline"></button>
-<button role="tab" type="button" id="tab-blocks" aria-controls="panel-blocks" aria-selected="false" tabindex="-1" data-icon="blocks" data-tip="Blocks" aria-label="Blocks"></button></nav>
+<button role="tab" type="button" id="tab-blocks" aria-controls="panel-blocks" aria-selected="false" tabindex="-1" data-icon="blocks" data-tip="Blocks" aria-label="Blocks"></button>
+<button role="tab" type="button" id="tab-ai" aria-controls="panel-ai" aria-selected="false" tabindex="-1" data-icon="sparkles" data-tip="AI workspace" aria-label="AI workspace"></button></nav>
 <aside class="sidebar">
 <section role="tabpanel" id="panel-pages" aria-labelledby="tab-pages" hidden>
 <div class="panel-head"><h2>Pages</h2>
@@ -87,7 +94,29 @@ const SHELL = `<!doctype html>
 <button type="button" data-filter="collection" aria-pressed="false">Collection</button></div>
 <p id="insert-target" class="hint target"><span data-icon="pin" aria-hidden="true"></span><span></span></p>
 <p id="block-feedback" class="hint" role="status" aria-live="polite"></p>
-<ul id="block-list" class="cards"></ul></section></aside>
+<ul id="block-list" class="cards"></ul></section>
+<section role="tabpanel" id="panel-ai" aria-labelledby="tab-ai" hidden>
+<div class="panel-head"><h2 id="ai-heading" tabindex="-1">AI workspace</h2></div>
+<div class="agent-context"><span id="agent-status" class="badge" role="status">Not checked</span>
+<p>Current page <code id="agent-page">No page open</code></p></div>
+<div id="agent-workspace" class="agent-workspace">
+<span class="agent-symbol" data-icon="sparkles" aria-hidden="true"></span>
+<h3>Your agent, in your workspace.</h3>
+<p>Connect an installed agent to chat and change this project using your existing CLI account.</p>
+<ul id="agent-list" class="agent-list" aria-label="Local agents"></ul>
+<button id="agent-refresh" type="button" class="quiet with-text" data-icon="refresh">Refresh agents</button>
+<p class="hint">Connecting starts the local CLI in this project. Its configured model may receive project content, and its tools can modify files. Existing CLI permissions still apply. Review requested tool approvals and your Git diff; this is not a sandbox.</p>
+</div>
+<div id="agent-conversation" class="agent-conversation" hidden>
+<div class="agent-session-bar"><strong id="agent-connection">Disconnected</strong><button id="agent-disconnect" type="button" class="small">Disconnect</button></div>
+<div id="agent-log" class="agent-log" role="log" aria-label="Agent conversation" aria-live="polite"></div>
+<div id="agent-permissions" class="agent-permissions" aria-label="Agent tool approvals"></div>
+<form id="agent-form" class="agent-form"><label for="agent-prompt">Message your agent</label>
+<textarea id="agent-prompt" rows="4" maxlength="16000" required placeholder="What should change on this page?"></textarea>
+<div class="agent-compose-actions"><span class="hint">Follow-ups stay in this conversation.</span><button id="agent-send" type="submit" class="primary" disabled>Send</button></div></form>
+<p class="hint">Finished turns refresh the page from disk only when you have no unsaved edits. Disconnect stops the agent; files already changed are not rolled back.</p>
+</div></section>
+<div role="separator" tabindex="0" class="resize-handle" data-resize="sidebar" aria-orientation="vertical" aria-label="Resize sidebar" title="Drag or use arrow keys to resize. Double-click to reset."></div></aside>
 <section class="pane" aria-label="Authoring document">
 <div class="pane-bar" role="toolbar" aria-label="Text formatting" id="format-bar">
 <select id="format-block" aria-label="Text style"><option value="">Text style</option><option value="p">Paragraph</option>
@@ -100,7 +129,8 @@ const SHELL = `<!doctype html>
 <span class="divider"></span>
 <button type="button" class="icon-button" data-command="createLink" data-icon="link" data-tip="Add link" aria-label="Add link"></button>
 <button type="button" class="icon-button" data-command="unlink" data-icon="unlink" data-tip="Remove link" aria-label="Remove link"></button></div>
-<iframe id="document" title="Editable authoring document" sandbox="allow-same-origin allow-scripts"></iframe></section>
+<iframe id="document" title="Editable authoring document" sandbox="allow-same-origin allow-scripts"></iframe>
+<div role="separator" tabindex="0" class="resize-handle" data-resize="editor" aria-orientation="vertical" aria-label="Resize editor and preview" title="Drag or use arrow keys to resize. Double-click to reset."></div></section>
 <section class="pane" aria-label="Site preview"><div class="pane-bar"><span class="pane-title">Preview</span>
 <div class="segmented icons" role="group" aria-label="Preview width" id="viewport">
 <button type="button" data-width="" aria-pressed="true" data-icon="desktop" data-tip="Desktop" aria-label="Desktop"></button>
@@ -119,6 +149,8 @@ export default class ContentStudio {
     this.pending = new Map();
     this.blocks = new StudioBlocks(project);
     this.pages = new StudioPages(project);
+    this.agent = new StudioAgentBridge(project.directory);
+    this.server.once?.('stopping', () => this.agent.close());
   }
 
   authorize(req) {
@@ -281,6 +313,9 @@ export default class ContentStudio {
       router.get(`/${name}`, (req, res) => res.sendFile(path.join(ASSETS, name)));
     }
     router.get('/session', (req, res) => res.json({ token: this.token }));
+    router.get('/agents', asyncHandler(async (req, res) => {
+      res.json({ agents: await discoverAgents() });
+    }));
     router.get('/page', asyncHandler(async (req, res) => {
       res.json(await this.read(req.query.path));
     }));
@@ -297,6 +332,32 @@ export default class ContentStudio {
       res.json(await this.save(req.query.path, req.body));
     }));
     const json = express.json({ limit: '2mb' });
+    router.post('/agent/state', mutation, json, (req, res) => {
+      const after = Number.isSafeInteger(req.body?.after) ? req.body.after : 0;
+      res.json(this.agent.snapshot(after));
+    });
+    router.post('/agent/connect', mutation, json, asyncHandler(async (req, res) => {
+      res.json(await this.agent.connect(req.body?.agent));
+    }));
+    router.post('/agent/message', mutation, json, asyncHandler(async (req, res) => {
+      let context = 'Work in this Edge Delivery Services project. Keep changes local; do not commit, push or publish.';
+      if (req.body?.page) {
+        const file = await this.resolvePage(req.body.page);
+        context += ` The current Studio page is ${req.body.page}, authored in ${path.relative(this.project.directory, file)}. Preserve authored EDS block and section structure.`;
+      }
+      res.json(this.agent.send(req.body?.text, context));
+    }));
+    router.post('/agent/permission', mutation, json, (req, res, next) => {
+      try {
+        res.json(this.agent.approve(req.body?.id, req.body?.optionId));
+      } catch (error) {
+        next(error);
+      }
+    });
+    router.post('/agent/disconnect', mutation, json, (req, res) => {
+      this.agent.close();
+      res.json(this.agent.snapshot());
+    });
     router.get('/pages', asyncHandler(async (req, res) => {
       res.json({ pages: await this.pages.list() });
     }));
@@ -307,7 +368,7 @@ export default class ContentStudio {
       res.json(await this.remove(req.query.path, req.body));
     }));
     router.get('/blocks', asyncHandler(async (req, res) => {
-      res.json(await this.blocks.list());
+      res.json(await this.blocks.list(req.query.source));
     }));
     router.post('/blocks', mutation, json, asyncHandler(async (req, res) => {
       res.status(201).json(await this.blocks.create(String(req.body?.name || '')));
@@ -335,7 +396,7 @@ export default class ContentStudio {
       const status = missing ? 404 : error.status || 500;
       let { message } = error;
       if (missing) {
-        message = 'Local content page not found. Pull it with aem content first.';
+        message = 'Local page not found. Create it in Pages, or pull existing content with aem content.';
       } else if (status === 500) {
         message = 'Unable to read or save local content.';
       }

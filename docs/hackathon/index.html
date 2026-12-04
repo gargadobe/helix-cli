@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="AEM Studio: local-first authoring for Edge Delivery Services. Hackathon presentation and demo guide.">
+  <title>AEM Studio | Build here. Connect later.</title>
+  <link rel="stylesheet" href="presentation.css">
+  <script src="presentation.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#slides">Skip to presentation</a>
+  <header class="masthead">
+    <a class="wordmark" href="#1">AEM Studio</a>
+    <span class="event">Edge Delivery Services / Hackathon prototype</span>
+    <button id="notes-toggle" type="button" aria-pressed="false" aria-controls="presenter-notes" title="Presenter notes (N)">Notes <kbd>N</kbd></button>
+  </header>
+  <main id="slides" tabindex="-1">
+    <section class="slide opening" id="1" aria-labelledby="title-1" data-title="Build here. Connect later.">
+      <div>
+        <p class="intro">A local-first workbench for Edge Delivery Services</p>
+        <h1 id="title-1">Build here.<br><span>Connect later.</span></h1>
+        <p class="lede">Create a site, author real content, compose blocks, and see the result. Before the infrastructure is ready.</p>
+        <pre class="command"><code>aem create my-site
+cd my-site
+npm install &amp;&amp; npm run studio</code></pre>
+        <p class="fine">An experimental workbench inside the AEM CLI.</p>
+      </div>
+      <figure><img src="assets/studio-overview.png" width="1600" height="1000" alt="The real AEM Studio workbench with its page outline, editable content, and rendered site preview."><figcaption>Real authored HTML. Real site rendering. All on localhost.</figcaption></figure>
+      <aside class="speaker-notes">Lead with the outcome: the first useful preview comes before repository and authoring-system setup. This experimental extension does not replace AEM authoring or publishing. Commands require the hackathon checkout, not the current published CLI.</aside>
+    </section>
+    <section class="slide" id="2" aria-labelledby="title-2" data-title="Let the idea come first">
+      <h2 id="title-2">An idea should not<br>wait for setup.</h2>
+      <p class="lede">A new contributor wants to try a page. A connected workflow can ask for more than a page.</p>
+      <div class="comparison">
+        <div><h3>The connected starting point</h3><ol><li>Repository and access</li><li>Authoring connection</li><li>Published content origin</li><li>Then a useful site preview</li></ol></div>
+        <div><h3 class="accent">The local starting point</h3><ol><li>Create a project</li><li>Write, compose, preview</li><li>Review local files</li><li>Connect services when ready</li></ol></div>
+      </div>
+      <p class="takeaway">Move the first useful preview ahead of provisioning.</p>
+      <aside class="speaker-notes">Do not claim every project needs all these steps or invent a speed metric. The benefit is fewer dependencies for a first experiment and a shorter feedback loop for contributors.</aside>
+    </section>
+    <section class="slide" id="3" aria-labelledby="title-3" data-title="Start with a real project">
+      <div class="split">
+        <div><h2 id="title-3">Start with<br>a real project.</h2><p class="lede"><code>aem create</code> uses a pinned version of the official Adobe boilerplate, adds local content, and initializes Git.</p><p>No remote repository is created. No content source needs to be provisioned.</p></div>
+        <div class="source-panel"><pre><code>my-site/
+  blocks/       <span>site components</span>
+  scripts/      <span>existing EDS runtime</span>
+  styles/       <span>your design</span>
+  content/
+    index.html  <span>home page</span>
+    about.html  <span>starting point</span>
+    nav.html    <span>shared navigation</span>
+    footer.html <span>shared footer</span></code></pre><p><code>npm run studio</code><br>Local content + local code + the Studio workbench.</p></div>
+      </div>
+      <aside class="speaker-notes">Show creation in a fresh directory if time allows. The boilerplate download and npm install need network. Once code and content are local, editing and preview need no published origin.</aside>
+    </section>
+    <section class="slide product-slide" id="4" aria-labelledby="title-4" data-title="Edit content. See the site.">
+      <div class="slide-head"><h2 id="title-4">Edit content. See the site.</h2><p>One workbench. Two views of the same page.</p></div>
+      <figure class="product-capture"><img src="assets/studio-overview.png" width="1600" height="1000" alt="Studio showing the outline, editable headings and block rows, and resulting EDS page alongside it."><figcaption><span>Navigate pages and structure</span><span>Edit authored content</span><span>Save to refresh the real preview</span></figcaption></figure>
+      <aside class="speaker-notes">Change a heading in the middle pane. Save with Command-S or Control-S. Point to the preview refreshing. Show the local file or git diff to prove this is authored HTML, not a proprietary page format.</aside>
+    </section>
+    <section class="slide product-slide" id="5" aria-labelledby="title-5" data-title="Compose with actual blocks">
+      <div class="slide-head"><h2 id="title-5">Compose with actual EDS blocks.</h2><p>Discover project blocks. Install from the Adobe collection. Create your own.</p></div>
+      <figure class="product-capture"><img src="assets/studio-blocks.png" width="1600" height="1000" alt="Studio's working block catalog, insert actions, editable block rows, and site preview."><figcaption><span>Project-aware catalog</span><span>Rows, columns, and variants</span><span>Code stays in blocks/</span></figcaption></figure>
+      <aside class="speaker-notes">Search for accordion and insert it. Absent code is installed before insertion. Select the inserted block in Outline, change a variant or add a row, save, and show it rendered. The pinned collection inventory is bundled for offline discovery. Code and sample downloads need network; project blocks work offline. Source carries pinned provenance and a license.</aside>
+    </section>
+    <section class="slide" id="6" aria-labelledby="title-6" data-title="Use the runtime, do not replace it">
+      <h2 id="title-6">Use the runtime.<br>Do not replace it.</h2><p class="lede">Studio edits the inputs. The existing AEM development server produces the output.</p>
+      <ol class="architecture">
+        <li><strong>Studio</strong><span>Browser workbench</span></li>
+        <li><strong>Loopback API</strong><span>Session + revisions</span></li>
+        <li><strong>Project files</strong><span>content/ &amp; blocks/</span></li>
+        <li><strong>AEM server</strong><span>Existing HTML pipeline</span></li>
+      </ol>
+      <div class="architecture-bottom"><p>Authoring document<br><strong>Scripts blocked by CSP</strong></p><p>Site preview<br><strong>Project scripts execute here</strong></p><p>Local mode<br><strong>No published origin required</strong></p></div>
+      <aside class="speaker-notes">Explain the editable authored document versus the separately rendered preview. Local mode keeps normal HTML transformation, code serving, and live reload. Studio remains opt-in; ordinary aem up proxy behavior is preserved.</aside>
+    </section>
+    <section class="slide" id="7" aria-labelledby="title-7" data-title="Local does not mean careless">
+      <h2 id="title-7">Local does not<br>mean careless.</h2>
+      <dl class="guardrails">
+        <div><dt>Keep changes deliberate</dt><dd>Save only to local files. No automatic publishing, content push, or remote repository creation.</dd></div>
+        <div><dt>Protect an editor's work</dt><dd>Revision checks reject stale saves. Structural Undo restores blocks and sections. Navigation warns about unsaved edits.</dd></div>
+        <div><dt>Constrain local writes</dt><dd>Loopback-only Studio, same-origin checks, mutation tokens, path validation, and no symlink editing.</dd></div>
+        <div><dt>Preserve the project</dt><dd>Existing pages and block code are not overwritten on creation. Collection helpers stay private to the installed block.</dd></div>
+      </dl>
+      <aside class="speaker-notes">These are implemented guardrails, not a security certification. The preview executes project JavaScript; open only trusted projects. Publishing remains an explicit, separate workflow. Demonstrate a stale save if judges ask about concurrent editor changes.</aside>
+    </section>
+    <section class="slide" id="8" aria-labelledby="title-8" data-title="The live demo">
+      <div class="split">
+        <div><h2 id="title-8">Let's build<br>a page.</h2><p class="lede">From an empty directory to an authored experience.</p>
+          <form id="demo-form"><label for="demo-url">Running Studio URL</label><input id="demo-url" type="url" required value="http://localhost:3000/.aem/cli/studio?path=/" aria-describedby="demo-help demo-status"><p id="demo-help" class="fine">Use your server's port. This does not start a server.</p><button type="submit" class="primary">Open live Studio &nearr;</button></form>
+          <p id="demo-status" class="fine" role="status" aria-live="polite"></p>
+        </div>
+        <ol class="demo-steps"><li><strong>Create</strong><span>Scaffold a project and start Studio.</span></li><li><strong>Author</strong><span>Create a page. Change a heading.</span></li><li><strong>Compose</strong><span>Insert a block. Edit its rows.</span></li><li><strong>Preview</strong><span>Save locally. Inspect the result.</span></li><li><strong>Prove it</strong><span>Show the files. Nothing was published.</span></li></ol>
+      </div>
+      <aside class="speaker-notes">Before presenting: download the boilerplate and preinstall a collection block in case the venue network fails. Keep a second untouched project for showing creation. Downloads are not offline features. Use included screenshots as a fallback.</aside>
+    </section>
+    <section class="slide product-slide" id="9" aria-labelledby="title-9" data-title="Your local agent joins the loop">
+      <div class="slide-head"><h2 id="title-9">Your local agent<br>joins the loop.</h2><p>Connect. Ask. Review the edit. Refine in the same conversation.</p></div>
+      <figure class="product-capture"><img src="assets/studio-agent.png" width="1600" height="1000" alt="A real Copilot conversation in Studio after an approved page edit and follow-up, with the updated page visible in the editor and site preview."><figcaption><span>Existing local CLI account</span><span>One-time tool approvals</span><span>Editor and preview refresh</span></figcaption></figure>
+      <aside class="speaker-notes">This is actual native ACP integration, verified with Copilot editing a local page and handling a follow-up in the same session. Copilot, Gemini CLI, and OpenCode have native launch adapters; Claude and Codex are discovery-only. The model still needs its configured provider. Tool permissions come from the CLI; Studio does not pass blanket approval flags and only offers one-time grants. Unsaved browser edits are preserved. This is not a sandbox or production security certification. Richer media workflows, authoring contracts, publishing connections, and production hardening remain next steps.</aside>
+    </section>
+    <section class="slide closing" id="10" aria-labelledby="title-10" data-title="The first preview belongs on localhost">
+      <p class="intro">AEM Studio</p><h2 id="title-10">The first useful preview<br>belongs on <span>localhost.</span></h2><p class="lede">Let people build something worth connecting.</p><pre class="command"><code>aem up --local --studio</code></pre><p class="fine">Experimental. File-based. Built on the existing AEM CLI.</p>
+      <aside class="speaker-notes">Close with the idea, not a feature list: make the first contribution possible before the whole environment is ready. Invite judges to try editing a real page in the running workbench.</aside>
+    </section>
+  </main>
+  <aside id="presenter-notes" class="notes-panel" aria-label="Presenter notes" hidden></aside>
+  <footer class="controls">
+    <div class="slide-control"><label class="sr-only" for="slide-select">Jump to slide</label><select id="slide-select"></select><span id="counter" role="status" aria-live="polite">1 / 10</span></div>
+    <p class="keyboard-hint">Arrows navigate &middot; <kbd>F</kbd> fullscreen &middot; <kbd>O</kbd> overview</p>
+    <div class="control-actions"><button type="button" id="overview-toggle" aria-pressed="false" title="Overview (O)">Overview</button><button type="button" id="previous" aria-label="Previous slide">&larr;</button><button type="button" id="next" aria-label="Next slide">&rarr;</button></div>
+  </footer>
+  <div class="progress" aria-hidden="true"><span id="progress"></span></div>
+  <noscript><p>JavaScript is off. All slides are shown in reading order; printing still works.</p></noscript>
+</body>
+</html>

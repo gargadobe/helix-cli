@@ -3,6 +3,40 @@
 <body>
   <form id="page-form"><input id="page-path"><button>Open</button></form>
   <button id="save" disabled>Save locally</button><button id="reload">Reload latest</button>
+  <button id="undo" disabled>Undo</button><span id="state"></span>
+  <button id="open-ai" aria-controls="panel-ai" aria-expanded="false">Open AI workspace</button>
+  <nav role="tablist">
+    <button role="tab" id="tab-pages" aria-controls="panel-pages">Pages</button>
+    <button role="tab" id="tab-outline" aria-controls="panel-outline">Outline</button>
+    <button role="tab" id="tab-blocks" aria-controls="panel-blocks">Blocks</button>
+    <button role="tab" id="tab-ai" aria-controls="panel-ai">AI workspace</button>
+  </nav>
+  <section id="panel-pages">
+    <button id="new-page-toggle">New page</button>
+    <form id="new-page-form" hidden>
+      <input id="new-page-path"><input type="checkbox" id="new-page-copy"><button>Create</button>
+    </form>
+    <input id="page-search"><ul id="page-list"></ul>
+  </section>
+  <section id="panel-outline">
+    <button id="add-section">Add section</button><ol id="outline"></ol><div id="inspector" hidden></div>
+  </section>
+  <section id="panel-blocks">
+    <button id="new-block-toggle">New block</button>
+    <form id="new-block-form" hidden><input id="new-block-name"><button>Create</button></form>
+    <input id="block-search"><button id="block-refresh">Refresh</button>
+    <div id="block-filter"><button data-filter="all">All</button><button data-filter="project">Project</button></div>
+    <p id="insert-target"><span></span></p><p id="block-feedback"></p><ul id="block-list"></ul>
+  </section>
+  <section id="panel-ai" hidden><h2 id="ai-heading" tabindex="-1">AI workspace</h2>
+    <span id="agent-page"></span><span id="agent-status"></span>
+    <div id="agent-workspace"><ul id="agent-list"></ul><button id="agent-refresh">Refresh agents</button></div>
+    <div id="agent-conversation" hidden><span id="agent-connection"></span><button id="agent-disconnect">Disconnect</button>
+      <div id="agent-log"></div><div id="agent-permissions"></div>
+      <form id="agent-form"><textarea id="agent-prompt"></textarea><button id="agent-send">Send</button></form>
+    </div>
+  </section>
+  <div id="format-bar"><button data-command="bold">Bold</button><select id="format-block"><option value="">Text style</option><option value="h2">Heading 2</option></select></div>
   <p id="status"></p><iframe id="document" sandbox="allow-same-origin allow-scripts"></iframe>
   <iframe id="preview"></iframe>
   <script type="module">
@@ -11,15 +45,67 @@
       revision: 'original',
     };
     window.discard = false;
+    window.deleted = false;
+    window.agents = [{ id: 'copilot', name: 'GitHub Copilot', command: 'copilot', installed: true, connectable: true },
+      { id: 'claude', name: 'Claude Code', command: 'claude', installed: false }];
+    window.agentState = { state: 'disconnected', agent: null, turn: 0, sequence: 0, events: [], permissions: [] };
+    window.blocks = [{
+      name: 'hero', title: 'Hero', description: 'Opening content', inProject: true,
+      inCollection: false, system: false, usage: [],
+    }];
+    window.pages = [{ path: new URL(location).searchParams.get('path'), title: 'Home', fragment: false }];
     window.confirm = () => window.discard;
     window.fetch = async (url, options) => {
       let body = window.model;
       let ok = true;
-      if (url.endsWith('/session')) {
+      const request = new URL(url, location.origin);
+      if (request.pathname.endsWith('/session')) {
         body = { token: 'session-token' };
-      } else if (new URL(url, location.origin).searchParams.get('path') === '/missing') {
+      } else if (request.pathname.endsWith('/agents')) {
+        ok = !window.agentFailure;
+        body = ok ? { agents: window.agents } : { message: 'Discovery failed' };
+      } else if (request.pathname.includes('/agent/')) {
+        const proposed = JSON.parse(options.body);
+        if (request.pathname.endsWith('/connect')) {
+          window.agentState.state = 'ready';
+          window.agentState.agent = proposed.agent;
+        } else if (request.pathname.endsWith('/message')) {
+          window.sentPrompt = proposed;
+          window.agentState.state = 'working';
+          window.agentState.events.push({ sequence: 1, type: 'user', text: proposed.text },
+            { sequence: 2, type: 'assistant', text: '<img src=x onerror=bad()> Changed the page.' });
+        } else if (request.pathname.endsWith('/disconnect')) {
+          window.agentState.state = 'disconnected';
+        } else if (request.pathname.endsWith('/permission')) {
+          window.agentApproval = proposed;
+          window.agentState.permissions = [];
+        }
+        body = structuredClone(window.agentState);
+        if (request.pathname.endsWith('/state') && window.holdAgentState) {
+          return new Promise((resolve) => {
+            window.releaseAgentState = () => resolve({ ok, async json() { return body; } });
+          });
+        }
+      } else if (request.pathname.endsWith('/blocks')) {
+        body = { blocks: window.blocks, collectionError: null };
+      } else if (request.pathname.endsWith('/sample')) {
+        body = { html: '<div class="hero"><div><div><p>Inserted hero</p></div></div></div>' };
+      } else if (request.pathname.endsWith('/pages')) {
+        if (options?.method === 'POST') {
+          const proposed = JSON.parse(options.body);
+          window.model = { html: '<main><div><h1>New page</h1></div></main>', revision: 'new-page' };
+          window.pages.push({ path: proposed.path, title: 'New page' });
+          body = { path: proposed.path };
+        } else {
+          body = { pages: window.pages };
+        }
+      } else if (request.searchParams.get('path') === '/missing') {
         ok = false;
         body = { message: 'Local content page not found.' };
+      } else if (options?.method === 'DELETE') {
+        window.pages = window.pages.filter((page) => page.path !== request.searchParams.get('path'));
+        window.deleted = true;
+        body = { removed: true };
       } else if (options?.method === 'PUT') {
         const proposed = JSON.parse(options.body);
         if (proposed.revision !== window.model.revision) {

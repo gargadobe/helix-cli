@@ -15,6 +15,8 @@ import { initBlockPicker } from './studio-blocks.js';
 import { hydrateIcons } from './studio-icons.js';
 import { initOutline } from './studio-outline.js';
 import { initPages } from './studio-pages.js';
+import { initLayout } from './studio-layout.js';
+import { initAgentWorkspace } from './studio-agents.js';
 
 const route = '/.aem/cli/studio';
 const $ = (selector) => document.querySelector(selector);
@@ -57,21 +59,31 @@ function message(text, error = false) {
 }
 
 function showState() {
+  const agentPage = $('#agent-page');
+  if (agentPage) {
+    agentPage.textContent = pagePath || 'No page open';
+  }
   if (!stateBadge) {
     return;
   }
-  let state = dirty ? 'dirty' : 'saved';
+  let state = 'empty';
+  if (pagePath) {
+    state = dirty ? 'dirty' : 'saved';
+  }
   if (busy) {
     state = 'busy';
   }
   stateBadge.dataset.state = state;
-  stateBadge.textContent = { dirty: 'Unsaved', saved: 'Saved', busy: 'Working…' }[state];
+  stateBadge.textContent = {
+    empty: 'No page', dirty: 'Unsaved', saved: 'Saved locally', busy: 'Working…',
+  }[state];
 }
 
 function setBusy(value) {
   busy = value;
   saveButton.disabled = value || !dirty;
-  reloadButton.disabled = value;
+  reloadButton.disabled = value || !pagePath;
+  documentFrame.setAttribute('aria-busy', String(value));
   if (undoButton) {
     undoButton.disabled = value || !undoStack.length;
   }
@@ -230,7 +242,7 @@ async function save() {
     revision = saved.revision;
     dirty = false;
     refreshPreview();
-    message('Saved to content/. Nothing is published.');
+    message('Saved locally to content/. Nothing is published.');
     emit('saved');
   } catch (error) {
     message(error.message, true);
@@ -255,6 +267,26 @@ async function load(pathname, { force = false } = {}) {
     const model = await request(`${route}/page?path=${encodeURIComponent(pathname)}`);
     const parsed = new DOMParser().parseFromString(model.html, 'text/html');
     const content = parsed.querySelector('main') || parsed.body;
+    // srcdoc inherits the Studio URL. Resolve media without relaxing the base-uri CSP.
+    const resolveMedia = (value) => {
+      try {
+        const url = new URL(value, new URL(pathname, window.location.origin));
+        return url.origin === window.location.origin ? `${url.pathname}${url.search}${url.hash}` : url.href;
+      } catch {
+        return value;
+      }
+    };
+    for (const media of content.querySelectorAll('[src], [srcset]')) {
+      if (media.hasAttribute('src')) {
+        media.setAttribute('src', resolveMedia(media.getAttribute('src')));
+      }
+      if (media.hasAttribute('srcset')) {
+        media.setAttribute('srcset', media.getAttribute('srcset').split(',').map((candidate) => {
+          const [url, ...descriptor] = candidate.trim().split(/\s+/);
+          return [resolveMedia(url), ...descriptor].join(' ');
+        }).join(', '));
+      }
+    }
     source = parsed;
     fullDocument = /<!doctype|<html[\s>]/i.test(model.html);
     bodyWrapper = /^\s*<body[\s>]/i.test(model.html);
@@ -312,7 +344,6 @@ async function load(pathname, { force = false } = {}) {
       // WebKit needs allow-scripts for parent listeners; CSP still blocks authored scripts.
       documentFrame.srcdoc = `<!doctype html><html><head>
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self' https: data:; base-uri 'self'; form-action 'none'">
-        <base href="${new URL(pagePath, window.location.origin).href}">
         <link rel="stylesheet" href="${route}/studio.css"></head>
         <body class="authoring">${content.innerHTML}</body></html>`;
     });
@@ -333,6 +364,30 @@ async function load(pathname, { force = false } = {}) {
   }
 }
 
+function clear() {
+  pagePath = null;
+  revision = null;
+  source = null;
+  editable = null;
+  selected = null;
+  dirty = false;
+  undoStack = [];
+  clearTimeout(changeTimer);
+  documentFrame.onload = null;
+  documentFrame.srcdoc = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+    <link rel="stylesheet" href="${route}/studio.css"></head><body class="authoring welcome">
+    <h1>Your next page starts here.</h1><p>Open Pages to create a local page or choose an existing one.</p>
+    <p>Edits stay in your project. Nothing is published automatically.</p></body></html>`;
+  previewFrame.removeAttribute('src');
+  pageInput.value = '/';
+  const open = $('#open-preview');
+  if (open) {
+    open.removeAttribute('href');
+  }
+  setBusy(false);
+  emit('page', null);
+}
+
 function showTab(name) {
   for (const tab of document.querySelectorAll('[role="tab"]')) {
     const active = tab.id === `tab-${name}`;
@@ -340,10 +395,22 @@ function showTab(name) {
     tab.tabIndex = active ? 0 : -1;
     $(`#${tab.getAttribute('aria-controls')}`).hidden = !active;
   }
+  $('#open-ai')?.setAttribute('aria-expanded', String(name === 'ai'));
+  if (name === 'ai') {
+    emit('agent-open');
+    document.dispatchEvent(new CustomEvent('aem-studio:agent-open', {
+      detail: { path: pagePath || null, revision: revision || null, dirty },
+    }));
+  }
 }
 
 function initChrome() {
   hydrateIcons();
+  initLayout();
+  $('#open-ai')?.addEventListener('click', () => {
+    showTab('ai');
+    $('#ai-heading')?.focus();
+  });
   const tabs = [...document.querySelectorAll('[role="tab"]')];
   tabs.forEach((tab, index) => {
     tab.addEventListener('click', () => showTab(tab.id.slice(4)));
@@ -363,6 +430,14 @@ function initChrome() {
     button.addEventListener('click', () => {
       document.querySelectorAll('#viewport button').forEach((other) => other.setAttribute('aria-pressed', String(other === button)));
       previewFrame.style.width = button.dataset.width ? `${button.dataset.width}px` : '';
+    });
+  }
+  for (const button of document.querySelectorAll('.view-switch button')) {
+    button.addEventListener('click', () => {
+      document.body.dataset.view = button.dataset.view;
+      document.querySelectorAll('.view-switch button').forEach((other) => {
+        other.setAttribute('aria-pressed', String(other === button));
+      });
     });
   }
   const run = (command, value) => {
@@ -415,7 +490,7 @@ function initChrome() {
 }
 
 saveButton.addEventListener('click', save);
-reloadButton.addEventListener('click', () => load(pagePath));
+reloadButton.addEventListener('click', () => pagePath && load(pagePath));
 $('#page-form').addEventListener('submit', (event) => {
   event.preventDefault();
   load(pageInput.value);
@@ -441,6 +516,7 @@ const studio = {
   targetSection,
   showTab,
   refreshPreview,
+  clear,
   confirmDiscard,
   open: load,
   on: (type, listener) => events.addEventListener(type, (event) => listener(event.detail)),
@@ -448,16 +524,21 @@ const studio = {
   get busy() { return busy; },
   get pagePath() { return pagePath; },
   get revision() { return revision; },
+  get dirty() { return dirty; },
   get selected() { return selected; },
 };
 
 try {
   initChrome();
+  initAgentWorkspace(studio);
   initPages(studio);
   initOutline(studio);
   initBlockPicker(studio);
+  clear();
   ({ token } = await request(`${route}/session`));
-  await load(new URL(window.location).searchParams.get('path') || '/');
+  if (!(await load(new URL(window.location).searchParams.get('path') || '/'))) {
+    showTab('pages');
+  }
 } catch (error) {
   message(error.message, true);
 }

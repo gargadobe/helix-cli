@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-04",
+  "scope": "docs/hackathon",
+  "framework": "vanilla HTML, CSS and JavaScript",
+  "productSystem": "Preserve Spectrum-inspired Studio palette and controls in packages/browser-injectables/src/studio.css:13-35",
+  "motion": "No motion dependency; restrained opacity transitions",
+  "presentation": "Self-hosted Space Grotesk and IBM Plex Sans, cool Cobalt tokens, offline assets"
+}

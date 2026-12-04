@@ -15,6 +15,7 @@ const PATHS = {
   pages: 'M5 2.75h6.5L15 6.25v11H5z M11.5 2.75v3.5H15 M7.5 10h5 M7.5 13h5',
   outline: 'M3 4.5h14 M6 10h11 M6 15.5h11 M3 8v9.5',
   blocks: 'M3 3h6v6H3z M11 3h6v6h-6z M3 11h6v6H3z M11 11h6v6h-6z',
+  sparkles: 'M8 3l1.8 5.2L15 10l-5.2 1.8L8 17l-1.8-5.2L1 10l5.2-1.8z M15.5 2v5 M13 4.5h5 M17 13v5 M14.5 15.5h5',
   add: 'M10 4v12 M4 10h12',
   remove: 'M4 10h12',
   search: 'M8.5 3.5a5 5 0 1 0 0 10a5 5 0 1 0 0-10z M12.25 12.25L16.5 16.5',

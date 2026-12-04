@@ -16,6 +16,7 @@ import fs from 'fs/promises';
 import sinon from 'sinon';
 import { HelixServer } from '../src/server/HelixServer.js';
 import ContentStudio from '../src/server/ContentStudio.js';
+import StudioAgentBridge from '../src/server/StudioAgentBridge.js';
 import { createTestRoot } from './utils.js';
 
 describe('Local content Studio', () => {
@@ -59,6 +60,15 @@ describe('Local content Studio', () => {
     });
   }
 
+  async function mutate(resource, method, body) {
+    const response = await fetch(`${base}${resource}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'x-aem-studio-token': token },
+      body: JSON.stringify(body),
+    });
+    return { status: response.status, body: await response.json() };
+  }
+
   beforeEach(async () => {
     root = await createTestRoot();
     await fs.mkdir(path.join(root, 'content'));
@@ -82,6 +92,55 @@ describe('Local content Studio', () => {
     assert.equal(await (await fetch(`${base}/session`)).text(), 'normal proxy');
   });
 
+  it('discovers executable local agent CLIs without running them or reading credentials', async () => {
+    const bin = path.join(root, 'bin');
+    await fs.mkdir(bin);
+    const windows = process.platform === 'win32';
+    const command = path.join(bin, windows ? 'copilot.cmd' : 'copilot');
+    const marker = path.join(root, 'executed');
+    await fs.writeFile(command, `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 });
+    await fs.mkdir(path.join(bin, 'claude'));
+    await fs.writeFile(path.join(bin, 'codex'), 'not executable', { mode: 0o644 });
+    await start();
+    sinon.stub(process, 'env').value({ ...process.env, PATH: bin });
+    const response = await fetch(`${base}/agents`);
+    assert.equal(response.status, 200);
+    const { agents } = await response.json();
+    assert.deepEqual(agents.filter((agent) => agent.installed).map((agent) => agent.id), ['copilot']);
+    assert.equal(agents.find((agent) => agent.id === 'copilot').command, 'copilot');
+    assert.equal(JSON.stringify(agents).includes(bin), false);
+    await assert.rejects(fs.stat(marker), { code: 'ENOENT' });
+    const rejected = await fetch(`${base}/agents`, { headers: { origin: 'https://other.example' } });
+    assert.equal(rejected.status, 403);
+  });
+
+  it('protects agent execution and approvals with the session token and validated page context', async () => {
+    const snapshot = {
+      state: 'ready', agent: 'copilot', turn: 0, events: [], permissions: [],
+    };
+    const connect = sinon.stub(StudioAgentBridge.prototype, 'connect').resolves(snapshot);
+    const send = sinon.stub(StudioAgentBridge.prototype, 'send').returns(snapshot);
+    const approve = sinon.stub(StudioAgentBridge.prototype, 'approve').returns(snapshot);
+    await start();
+    const unauthenticated = await fetch(`${base}/agent/connect`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"agent":"copilot"}',
+    });
+    assert.equal(unauthenticated.status, 401);
+    assert.equal(connect.called, false);
+    await session();
+    assert.equal((await mutate('/agent/connect', 'POST', { agent: 'copilot' })).status, 200);
+    assert.equal(connect.firstCall.args[0], 'copilot');
+    assert.equal((await mutate('/agent/message', 'POST', { text: 'Change the heading', page: '/' })).status, 200);
+    assert.match(send.firstCall.args[1], /content[/\\]index.html/);
+    assert.doesNotMatch(send.firstCall.args[1], new RegExp(token));
+    assert.equal((await mutate('/agent/message', 'POST', { text: 'Escape', page: '/../outside' })).status, 400);
+    assert.equal(send.callCount, 1);
+    assert.equal((await mutate('/agent/permission', 'POST', { id: 'tool', optionId: null })).status, 200);
+    assert.deepEqual(approve.firstCall.args, ['tool', null]);
+    assert.equal((await mutate('/agent/state', 'POST', { after: 0 })).status, 200);
+    assert.equal((await mutate('/agent/disconnect', 'POST', {})).status, 200);
+  });
+
   it('serves the opt-in shell and packaged assets, with a sandboxed authoring frame', async () => {
     await start();
     const response = await fetch(base);
@@ -90,7 +149,7 @@ describe('Local content Studio', () => {
     assert.match(response.headers.get('content-security-policy'), /frame-ancestors 'self'/);
     const html = await response.text();
     assert.match(html, /id="document"[^>]*sandbox="allow-same-origin allow-scripts"/);
-    for (const asset of ['studio.js', 'studio.css']) {
+    for (const asset of ['studio.js', 'studio.css', 'studio-model.js', 'studio-blocks.js', 'studio-pages.js', 'studio-outline.js', 'studio-icons.js']) {
       // eslint-disable-next-line no-await-in-loop
       const assetResponse = await fetch(`${base}/${asset}`);
       assert.equal(assetResponse.status, 200);
@@ -195,5 +254,62 @@ describe('Local content Studio', () => {
     assert.throws(() => studio.authorize({
       protocol: 'http', headers: {}, get: () => '[',
     }), /local requests/);
+  });
+
+  it('creates nested pages, copies authored HTML and lists local page titles', async () => {
+    await start();
+    await session();
+    assert.equal((await mutate('/pages', 'POST', { path: '/products/new-page' })).status, 201);
+    assert.match((await read('/products/new-page')).body.html, /<h1>New Page<\/h1>/);
+    assert.equal((await mutate('/pages', 'POST', { path: '/copy', from: '/' })).status, 201);
+    assert.equal((await read('/copy')).body.html, original);
+    await fs.writeFile(path.join(root, 'content/nav.html'), '<div><p>Navigation</p></div>');
+    const { pages } = await (await fetch(`${base}/pages`)).json();
+    assert.deepEqual(pages.find((page) => page.path === '/'), {
+      path: '/', title: 'Hello', fragment: false, blocks: ['hero'],
+    });
+    assert.equal(pages.find((page) => page.path === '/nav').fragment, true);
+    assert.equal(pages.find((page) => page.path === '/products/new-page').title, 'New Page');
+  });
+
+  it('never overwrites pages on creation and refuses invalid or linked destinations', async () => {
+    await start();
+    await session();
+    assert.equal((await mutate('/pages', 'POST', { path: '/' })).status, 409);
+    assert.equal((await mutate('/pages', 'POST', {})).status, 400);
+    assert.equal((await mutate('/pages', 'POST', { path: '/other.html' })).status, 400);
+    assert.equal((await mutate('/pages', 'POST', { path: '/../outside' })).status, 400);
+    await fs.symlink(root, path.join(root, 'content/linked'));
+    assert.equal((await mutate('/pages', 'POST', { path: '/linked/outside' })).status, 403);
+    assert.equal(await fs.readFile(path.join(root, 'content/index.html'), 'utf8'), original);
+  });
+
+  it('deletes only the matching revision and allows recreating a deleted page', async () => {
+    await start();
+    await session();
+    const { body } = await read();
+    assert.equal((await mutate('/page?path=/', 'DELETE', {})).status, 400);
+    assert.equal((await mutate('/page?path=/', 'DELETE', { revision: 'stale' })).status, 409);
+    assert.equal((await mutate('/page?path=/', 'DELETE', { revision: body.revision })).status, 200);
+    assert.equal((await read()).response.status, 404);
+    assert.equal((await mutate('/pages', 'POST', { path: '/' })).status, 201);
+  });
+
+  it('exposes custom block creation, local-only discovery and guarded removal', async () => {
+    await start();
+    await session();
+    assert.equal((await mutate('/blocks', 'POST', { name: 'promo' })).status, 201);
+    const result = await (await fetch(`${base}/blocks?source=project`)).json();
+    assert.deepEqual(result.blocks.map(({ name }) => name), ['promo']);
+    const sample = await (await fetch(`${base}/blocks/promo/sample`)).json();
+    assert.match(sample.html, /class="promo"/);
+    const { body } = await read();
+    await save('<main><div><div class="promo"><div><div>Hello</div></div></div></div></main>', body.revision);
+    assert.equal((await mutate('/blocks/promo', 'DELETE', {})).status, 409);
+    const latest = await read();
+    await save(original, latest.body.revision);
+    assert.equal((await mutate('/blocks/promo', 'DELETE', {})).status, 200);
+    assert.equal((await fetch(`${base}/blocks/promo/sample`)).status, 404);
+    assert.equal((await fetch(`${base}/blocks?source=invalid`)).status, 400);
   });
 });

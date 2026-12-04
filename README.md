@@ -11,7 +11,7 @@ The AEM Command Line Interface allows web developers to create, develop, and dep
 
 ## Installation
 
-Install `aem` as a global command. You need Node 12.11 or newer.
+Install `aem` as a global command. You need Node 18 or newer.
 
 ```bash
 npm install -g @adobe/aem-cli
@@ -59,25 +59,102 @@ at the specific location. Disable with `--no-open'.`
 
 ### experimental local content Studio
 
+This hackathon checkout adds a local-first project workflow. From the CLI checkout:
+
 ```bash
-aem up --studio --open '/.aem/cli/studio?path=/'
+npm ci
+node index.js create ../my-site
+cd ../my-site
+npm install
+npm run studio
 ```
 
-Studio edits existing authored HTML in `content/` alongside a preview rendered by
-the normal AEM server. Pull the page with `aem content` first, then open its
-extension-less path in Studio (for example `/products`). Edit text directly in
-the document or its block tables and click **Save locally**. The site preview
-refreshes after saving; existing live reload continues to work.
+`create` downloads a pinned official Adobe boilerplate, initializes a local Git
+repository, and adds starter pages, navigation, and footer under `content/`. It
+refuses an existing destination. No remote repository or authoring connection is
+created. With this checkout linked as `aem`, the equivalent command is
+`aem create my-site`. These experimental commands are not promised in the
+published CLI release.
+
+For an existing local project:
+
+```bash
+aem up --local --studio --open '/.aem/cli/studio?path=/'
+```
+
+`--local` renders authored HTML from `content/` using local project code and the
+normal HTML pipeline, without a published content origin. Alternatively, add
+`--studio` to a connected development server and pull existing pages with
+`aem content` first. Use extension-less page paths such as `/products`.
+
+Studio supports page creation, copying and deletion, shared fragments,
+section/block outline navigation, text formatting, block insertion, variants,
+rows and columns, and structural Undo. The block catalog combines project code
+with a bundled inventory of the pinned Adobe block collection. Installing code
+and downloading sample content require network; installed project blocks can
+be reused offline. Collection code includes provenance and its license, and
+shared helpers do not replace the project's runtime.
 
 Saves stay in `content/` and do not publish or push anything. Review the Git diff
 before using the existing content push workflow. If another editor changes the
 file, Studio refuses the stale save; **Reload latest** discards local unsaved
-edits after confirmation and loads the current file.
+edits after confirmation and loads the current file. Use **Save** or
+Command-S / Control-S to refresh the real site preview.
 
-Studio is disabled by default and requires a loopback bind address. This first
-increment supports text editing only, not block insertion, visual styling, AI,
-contracts, remote imports or `--html-folder` drafts. The authoring document is
-sandboxed; site scripts run only in the separate preview.
+Drag the sidebar/editor or editor/preview divider to change desktop pane widths.
+Focused dividers support Left/Right arrows, Shift for larger steps, and Home/End
+for their limits. Double-click a divider to reset the layout. Widths are remembered
+in the browser; narrow screens retain the Edit/Preview switch.
+
+The AI icons in the left rail and top-right toolbar open the same **AI workspace**.
+It discovers installed GitHub Copilot, Claude Code, OpenAI Codex, Gemini CLI,
+and OpenCode executables on the development server's `PATH`, without running
+them or reading credentials. Refresh the inventory with **Refresh agents**.
+Choose **Connect** for Copilot, Gemini CLI, or OpenCode to start a native
+[Agent Client Protocol](https://agentclientprotocol.com/) conversation in this
+project. Send a message, review tool requests with one-time **Allow** or **Deny**,
+and continue with follow-up messages in the same agent session. Completed turns
+refresh the editor and rendered preview when there are no unsaved browser edits;
+otherwise Studio preserves those edits and asks you to review the disk changes.
+**Disconnect** stops the conversation, but does not undo files already changed.
+An idle connection closes after 30 minutes.
+
+The agent uses its existing CLI sign-in and configuration. Connecting may send
+project content to its configured model and lets its tools modify files under
+the CLI's existing permissions; this is **not a sandbox**. Studio does not add
+auto-approval flags or persist permission grants. Check every requested command
+or diff, and review Git changes before publishing. Claude Code and Codex are
+detected but have no native ACP adapter in this prototype. Restart the server
+if newly installed tools are absent from its PATH.
+
+Studio is disabled by default and requires a loopback bind address. It is an
+experimental authoring workbench, not a visual CSS designer, collaboration
+service, or publishing system. It does not edit `--html-folder` drafts.
+Authored scripts are blocked in the editing document; project scripts run in
+the separate site preview. Open trusted projects only.
+
+### hackathon presentation and demo
+
+Open [`docs/hackathon/index.html`](docs/hackathon/index.html) directly in a browser,
+or serve the checkout with `python3 -m http.server 4173 --bind 127.0.0.1` and visit
+`http://127.0.0.1:4173/docs/hackathon/`. Slides, fonts, and screenshots are local.
+Use arrows to navigate, **O** for overview, **N** for presenter notes, **F** for
+fullscreen, and browser printing for a landscape handout.
+
+On the live-demo slide, enter the URL printed by the Studio server; the
+presentation does not start a server. An optional `?demo=<encoded-local-url>`
+configures that launcher. Only loopback URLs are accepted.
+
+For rehearsal: create a fresh project, start Studio, create `/launch`, change
+its heading, insert an Accordion block, save, and inspect both the preview and
+`git diff`. Open the AI workspace, connect Copilot, ask it to refine the page
+heading, approve the file edit, and follow up in the same conversation. Agent
+model access requires its configured provider; the local editing workflow and
+presentation are usable offline, not necessarily the agent.
+Before presenting offline, download the
+boilerplate, install dependencies, install a collection block, and save its
+sample in a page so it can be reused locally. Included screenshots are the
+fallback if no local server is available.
 
 ### browser console log forwarding
 
