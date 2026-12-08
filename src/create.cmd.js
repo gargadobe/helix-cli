@@ -24,6 +24,11 @@ const CLI_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const escape = (text) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 export default class CreateCommand extends AbstractCommand {
+  withStarterContent(value) {
+    this.starterContent = value;
+    return this;
+  }
+
   withTarget(target) {
     this.target = target;
     return this;
@@ -70,7 +75,6 @@ export default class CreateCommand extends AbstractCommand {
           throw error;
         }
       });
-      await fs.mkdir(path.join(template, CONTENT_DIR));
       const title = escape(path.basename(target));
       const pages = {
         'index.html': `<body><main><div><h1>${title}</h1><p>Your new Edge Delivery Services site. Open Studio to edit this page.</p></div><div><div class="cards"><div><div><h2>Build with blocks</h2><p>Use the Studio block picker to add project and collection blocks.</p></div></div></div></div></main></body>`,
@@ -78,7 +82,10 @@ export default class CreateCommand extends AbstractCommand {
         'nav.html': `<body><main><div><p><a href="/">${title}</a></p></div><div><ul><li><a href="/">Home</a></li><li><a href="/about">About</a></li></ul></div><div></div></main></body>`,
         'footer.html': `<body><main><div><p>${title} - built with Edge Delivery Services.</p></div></main></body>`,
       };
-      await Promise.all(Object.entries(pages).map(([file, html]) => fs.writeFile(path.join(template, CONTENT_DIR, file), `${html}\n`)));
+      if (this.starterContent !== false) {
+        await fs.mkdir(path.join(template, CONTENT_DIR));
+        await Promise.all(Object.entries(pages).map(([file, html]) => fs.writeFile(path.join(template, CONTENT_DIR, file), `${html}\n`)));
+      }
       await fs.appendFile(path.join(template, '.gitignore'), '\n.env\n.env.*\n');
       await fs.appendFile(path.join(template, '.hlxignore'), `\n${CONTENT_DIR}/**\n`);
       const intro = `# ${name}\n\nCreated from adobe/aem-boilerplate at ${BOILERPLATE_REF}.\n\n`

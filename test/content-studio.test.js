@@ -20,6 +20,7 @@ import StudioAgentBridge from '../src/server/StudioAgentBridge.js';
 import StudioBlocks from '../src/server/StudioBlocks.js';
 import StudioChanges from '../src/server/StudioChanges.js';
 import StudioDaAuth from '../src/server/StudioDaAuth.js';
+import StudioSites from '../src/server/StudioSites.js';
 import { saveContentBaseline } from '../src/content/site-import.js';
 import { createTestRoot } from './utils.js';
 
@@ -114,6 +115,36 @@ describe('Local content Studio', () => {
     await start(false);
     assert.equal(await (await fetch(base)).text(), 'normal proxy');
     assert.equal(await (await fetch(`${base}/session`)).text(), 'normal proxy');
+  });
+
+  it('protects site startup with the local session and exposes the workspace dashboard', async () => {
+    const open = sinon.stub(StudioSites.prototype, 'open').resolves({ url: 'http://127.0.0.1:32100/.aem/cli/studio' });
+    sinon.stub(StudioSites.prototype, 'list').resolves({ sites: [], registry: '/local/registry' });
+    await start();
+    const shell = await (await fetch(base)).text();
+    assert.match(shell, /id="workspace-switcher"/);
+    assert.match(shell, /studio-sites.css/);
+    assert.equal((await fetch(`${base}/sites/open`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    })).status, 401);
+    assert.equal(open.callCount, 0);
+    await session();
+    assert.equal((await mutate('/sites/open', 'POST', { id: 'known-site' })).status, 200);
+    assert.deepEqual(open.firstCall.args, [{ id: 'known-site' }]);
+    assert.equal((await (await fetch(`${base}/sites`)).json()).registry, '/local/registry');
+    const navigation = {
+      'sec-fetch-site': 'same-site',
+      'sec-fetch-mode': 'navigate',
+      'sec-fetch-dest': 'document',
+    };
+    const navigate = (resource) => new Promise((resolve, reject) => {
+      http.get(`${base}${resource}`, { headers: navigation }, (response) => {
+        response.resume();
+        resolve(response.statusCode);
+      }).once('error', reject);
+    });
+    assert.equal(await navigate(''), 200);
+    assert.equal(await navigate('/sites'), 403);
   });
 
   it('discovers executable local agent CLIs without running them or reading credentials', async () => {
@@ -244,6 +275,8 @@ describe('Local content Studio', () => {
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('cache-control'), 'no-store');
     assert.match(response.headers.get('content-security-policy'), /frame-ancestors 'self'/);
+    assert.match(response.headers.get('content-security-policy'), /frame-src 'self' https:\/\/main--aem-block-collection--adobe.aem.page https:\/\/gargadobe.github.io;/);
+    assert.match(response.headers.get('content-security-policy'), /script-src 'self';/);
     const html = await response.text();
     assert.match(html, /id="document"[^>]*sandbox="allow-same-origin allow-scripts"/);
     for (const asset of ['studio.js', 'studio.css', 'studio-model.js', 'studio-blocks.js', 'studio-pages.js', 'studio-outline.js', 'studio-icons.js', 'studio-dialog.js']) {

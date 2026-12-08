@@ -19,6 +19,7 @@ import { initLayout } from './studio-layout.js';
 import { initAgentWorkspace } from './studio-agents.js';
 import { createDialog } from './studio-dialog.js';
 import { initChanges } from './studio-changes.js';
+import { initSites } from './studio-sites.js';
 
 const route = '/.aem/cli/studio';
 const authoringStyles = new URL('./studio.css', import.meta.url).href;
@@ -778,6 +779,20 @@ const studio = {
   refreshPreview,
   clear,
   confirmDiscard,
+  async navigate(url) {
+    if (busy || !await confirmDiscard()) {
+      return false;
+    }
+    const wasDirty = dirty;
+    try {
+      dirty = false;
+      window.location.assign(url);
+      return true;
+    } catch (error) {
+      dirty = wasDirty;
+      throw error;
+    }
+  },
   confirm: dialog.confirm,
   open: load,
   emit,
@@ -800,6 +815,7 @@ try {
   clear();
   const session = await request(`${route}/session`);
   ({ token } = session);
+  initSites(studio);
   if ($('#project-name') && session.project?.name) {
     $('#project-name').textContent = session.project.name;
     $('#project-name').title = session.project.name;

@@ -34,6 +34,112 @@ function pagesText(usage) {
   return `${usage.length} page${usage.length > 1 ? 's' : ''}`;
 }
 
+function createBlockPreview() {
+  const dialog = element('dialog', { className: 'studio-dialog block-preview' });
+  dialog.setAttribute('aria-labelledby', 'block-preview-title');
+  const title = element('h2', { id: 'block-preview-title' });
+  const status = element('p', { className: 'hint' });
+  status.setAttribute('role', 'status');
+  const stage = element('div', { className: 'block-preview-stage' });
+  const widths = element('div', { className: 'segmented icons' });
+  widths.setAttribute('role', 'group');
+  widths.setAttribute('aria-label', 'Block preview width');
+  for (const [width, name] of [['desktop', 'Desktop'], ['mobile', 'Mobile']]) {
+    const button = iconButton(width, `${name} block preview`);
+    button.setAttribute('aria-pressed', String(width === 'desktop'));
+    button.addEventListener('click', () => {
+      stage.dataset.width = width;
+      [...widths.children].forEach((control) => control.setAttribute('aria-pressed', String(control === button)));
+    });
+    widths.append(button);
+  }
+  const reload = iconButton('refresh', 'Reload block preview');
+  const close = iconButton('close', 'Close block preview');
+  const tools = element('div', { className: 'block-preview-tools' }, widths, reload, close);
+  const heading = element('header', { className: 'block-preview-heading' }, title, tools);
+  const note = element('span', { className: 'hint', textContent: 'Preview only · nothing is installed or inserted.' });
+  dialog.append(
+    heading,
+    element('div', { className: 'block-preview-caption' }, status),
+    stage,
+    element('footer', { className: 'block-preview-footer' }, note),
+  );
+  document.body.append(dialog);
+  let frame;
+  let address;
+  let blockTitle;
+  let source;
+  let trigger;
+  let timer;
+
+  const load = () => {
+    clearTimeout(timer);
+    const current = element('iframe', {
+      title: `${blockTitle} block example`,
+      referrerPolicy: 'no-referrer',
+    });
+    // Examples can run their demos, but cannot open windows or navigate Studio.
+    const sameOrigin = new URL(address).origin === window.location.origin;
+    current.setAttribute('sandbox', sameOrigin ? 'allow-scripts' : 'allow-scripts allow-same-origin');
+    status.textContent = `Loading ${source} example…`;
+    stage.setAttribute('aria-busy', 'true');
+    current.addEventListener('load', () => {
+      if (frame !== current || !dialog.open) {
+        return;
+      }
+      clearTimeout(timer);
+      stage.setAttribute('aria-busy', 'false');
+      status.textContent = `${source} example · separate from your document`;
+    });
+    current.addEventListener('error', () => {
+      if (frame === current && dialog.open) {
+        clearTimeout(timer);
+        stage.setAttribute('aria-busy', 'false');
+        status.textContent = 'Could not load the example. Check your connection and use Reload block preview.';
+      }
+    });
+    current.src = address;
+    frame = current;
+    stage.replaceChildren(current);
+    timer = setTimeout(() => {
+      if (frame === current && dialog.open) {
+        stage.setAttribute('aria-busy', 'false');
+        status.textContent = 'The example is taking longer to load. You can retry with Reload block preview.';
+      }
+    }, 15000);
+  };
+  close.addEventListener('click', () => dialog.close());
+  reload.addEventListener('click', load);
+  dialog.addEventListener('close', () => {
+    if (dialog.open) {
+      return;
+    }
+    clearTimeout(timer);
+    frame = null;
+    stage.replaceChildren();
+    if (trigger?.isConnected) {
+      trigger.focus({ preventScroll: true });
+    }
+  });
+  return (block, control) => {
+    const url = new URL(block.exampleUrl, window.location.href);
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+      return;
+    }
+    address = url.href;
+    blockTitle = block.title;
+    source = block.inBlocksUI ? 'Blocks UI' : 'Adobe collection';
+    trigger = control;
+    title.textContent = `${block.title} preview`;
+    stage.dataset.width = 'desktop';
+    widths.firstElementChild.setAttribute('aria-pressed', 'true');
+    widths.lastElementChild.setAttribute('aria-pressed', 'false');
+    dialog.showModal();
+    load();
+    close.focus();
+  };
+}
+
 // eslint-disable-next-line import/prefer-default-export
 export function initBlockPicker(studio) {
   const list = document.querySelector('#block-list');
@@ -47,6 +153,7 @@ export function initBlockPicker(studio) {
   const createForm = document.querySelector('#new-block-form');
   const createInput = document.querySelector('#new-block-name');
   const createToggle = document.querySelector('#new-block-toggle');
+  const showPreview = createBlockPreview();
   let blocks = [];
   let filter = 'all';
   let collectionError = null;
@@ -222,7 +329,11 @@ export function initBlockPicker(studio) {
     list.replaceChildren(...visible.map((block) => {
       const tools = element('div', { className: 'card-tools' });
       if (block.exampleUrl) {
-        tools.append(link('eye', `View ${block.title} example`, block.exampleUrl));
+        const preview = textButton('Preview', 'quiet block-preview-trigger', 'eye');
+        preview.setAttribute('aria-label', `Preview ${block.title}`);
+        preview.setAttribute('aria-haspopup', 'dialog');
+        preview.addEventListener('click', () => showPreview(block, preview));
+        tools.append(preview);
       }
       if (block.editorUrl) {
         tools.append(link('code', 'Open code in VS Code', block.editorUrl, false));

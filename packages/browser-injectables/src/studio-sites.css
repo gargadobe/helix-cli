@@ -1,0 +1,52 @@
+/*
+ * Copyright 2026 Adobe. All rights reserved.
+ * This file is licensed to you under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License. You may obtain a copy
+ * of the License at http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under
+ * the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
+ * OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ * Hallmark: existing Spectrum workbench; local-site dashboard, no new theme.
+ * Pre-emit critique: P5 H5 E4 S5 R5 V4.
+ */
+button.project-context { position: relative; height: auto; padding: var(--space-xs) var(--space-xl) var(--space-xs) var(--space-md); background: none; text-align: left; align-items: flex-start; font-weight: 400; }
+button.project-context:hover { background: var(--gray-75); }
+.workspace-chevron { position: absolute; right: var(--space-xs); top: 50%; display: flex; transform: translateY(-50%) rotate(90deg); }
+.workspace-chevron .icon { width: 12px; height: 12px; color: var(--gray-600); }
+.sites-dashboard { width: min(840px, calc(100% - var(--space-xl))); max-height: calc(100dvh - var(--space-xl)); padding: var(--space-xl); overflow: auto; }
+.sites-dashboard[open] { display: flex; flex-direction: column; gap: var(--space-lg); }
+.sites-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-md); }
+.sites-heading h2 { margin: 0 0 var(--space-xs); font-size: 22px; }
+.sites-heading .icon-button { flex: none; }
+.sites-tools { display: flex; align-items: center; gap: var(--space-sm); flex-wrap: wrap; }
+.sites-tools .search { flex: 1; min-width: 140px; }
+.sites-tools input { width: 100%; }
+.sites-list { margin: 0; padding: 0; list-style: none; min-width: 0; }
+.site-entry { display: flex; align-items: center; justify-content: space-between; gap: var(--space-lg); padding: var(--space-lg) var(--space-md); border-bottom: 1px solid var(--gray-200); }
+.site-entry[data-current] { background: var(--accent-subtle); border-radius: var(--radius); }
+.site-description { display: flex; flex-direction: column; gap: var(--space-xs); min-width: 0; }
+.site-description strong { font-size: 15px; }
+.site-directory, .site-source { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.site-actions { display: flex; align-items: center; flex: none; gap: var(--space-sm); }
+.site-status { white-space: nowrap; }
+.site-status[data-running="true"] { color: var(--positive); }
+.sites-footer { border-top: 1px solid var(--gray-200); padding-top: var(--space-md); overflow-wrap: anywhere; }
+.sites-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); padding: var(--space-lg); border: 1px solid var(--gray-200); border-radius: var(--radius); background: var(--gray-50); }
+.sites-form[hidden] { display: none; }
+.sites-form h3 { margin: 0; font-size: 15px; }
+.sites-form > label { display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: baseline; font-size: 13px; font-weight: 600; }
+.sites-form label input, .sites-form label select { flex-basis: 100%; width: 100%; font-weight: 400; }
+.sites-form .dialog-actions { margin-top: 0; }
+.sites-error { margin: 0; padding: var(--space-md); color: var(--negative); background: var(--negative-subtle); border-radius: var(--radius); overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .sites-dashboard { padding: var(--space-lg); }
+  .sites-tools .search { flex-basis: 100%; }
+  .site-entry { align-items: stretch; flex-direction: column; gap: var(--space-sm); padding-inline: var(--space-sm); }
+  .site-actions { justify-content: space-between; }
+  .sites-form { padding: var(--space-md); }
+}
+@media (pointer: coarse) {
+  .sites-dashboard button, .sites-dashboard input, .sites-dashboard select { min-height: 44px; }
+}

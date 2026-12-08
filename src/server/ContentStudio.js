@@ -23,6 +23,7 @@ import StudioPages from './StudioPages.js';
 import discoverAgents from './StudioAgents.js';
 import StudioAgentBridge from './StudioAgentBridge.js';
 import StudioChanges from './StudioChanges.js';
+import StudioSites from './StudioSites.js';
 
 const ROUTE = '/.aem/cli/studio';
 const ASSETS = fileURLToPath(new URL('../../packages/browser-injectables/src/', import.meta.url));
@@ -52,17 +53,18 @@ export function describeSelection(selection) {
   return ` The author has selected ${target}${text ? ` (it begins: "${text}")` : ''}. Apply requests about "this", "the selection" or "this section" to that content.`;
 }
 
-const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-markdown.js', 'studio-dialog.js', 'studio-changes.js', 'studio-comparison.js', 'studio.css'];
+const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-markdown.js', 'studio-dialog.js', 'studio-changes.js', 'studio-comparison.js', 'studio-sites.js', 'studio-sites.css', 'studio.css'];
 
 const SHELL = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AEM Studio</title>
 <link rel="stylesheet" href="${ROUTE}/studio.css">
+<link rel="stylesheet" href="${ROUTE}/studio-sites.css">
 <script type="module" src="${ROUTE}/studio.js"></script></head>
 <body class="studio"><a class="skip-link" href="#studio-workspace">Skip to workspace</a><header class="topbar">
 <div class="brand"><span class="mark" aria-hidden="true">A</span><strong>AEM Studio</strong></div>
-<div class="project-context"><strong id="project-name">Local project</strong><span>Local workspace</span></div>
+<button type="button" class="project-context" id="workspace-switcher" aria-haspopup="dialog" aria-controls="sites-dashboard" aria-label="Open local sites dashboard"><strong id="project-name">Local project</strong><span>Local workspace</span><span class="workspace-chevron" data-icon="chevron-right" aria-hidden="true"></span></button>
 <form id="page-form" class="path-field"><label for="page-path" class="sr-only">Page path</label>
 <span data-icon="pages" aria-hidden="true"></span>
 <input id="page-path" value="/" required spellcheck="false" autocomplete="off">
@@ -211,9 +213,14 @@ export default class ContentStudio {
     this.pages = new StudioPages(project);
     this.changes = new StudioChanges(project, this.pages);
     this.agent = new StudioAgentBridge(project.directory);
+    this.sites = new StudioSites(project, server);
+    this.server.once?.('started', () => {
+      this.sites.registerCurrent().catch((error) => this.server.log.warn?.(`Studio site registry: ${error.message}`));
+    });
     this.server.once?.('stopping', () => {
       this.agent.close();
       this.changes.auth.cancel();
+      this.sites.close();
     });
   }
 
@@ -226,9 +233,11 @@ export default class ContentStudio {
     } catch (error) {
       fail(403, 'Studio only accepts same-origin local requests.');
     }
+    const navigation = req.method === 'GET' && req.path === '/'
+      && req.get('sec-fetch-mode') === 'navigate' && req.get('sec-fetch-dest') === 'document';
     if (!origins.includes(origin)
       || (req.headers.origin && req.headers.origin !== origin)
-      || !['same-origin', 'none', undefined].includes(req.headers['sec-fetch-site'])) {
+      || (!navigation && !['same-origin', 'none', undefined].includes(req.headers['sec-fetch-site']))) {
       fail(403, 'Studio only accepts same-origin local requests.');
     }
   }
@@ -372,13 +381,22 @@ export default class ContentStudio {
         next(error);
       }
     });
-    router.get('/', (req, res) => res.type('html').send(SHELL));
+    router.get('/', (req, res) => {
+      const policy = res.get('Content-Security-Policy').replace(
+        "frame-src 'self';",
+        "frame-src 'self' https://main--aem-block-collection--adobe.aem.page https://gargadobe.github.io;",
+      );
+      res.set('Content-Security-Policy', policy).type('html').send(SHELL);
+    });
     for (const name of ASSET_FILES) {
       router.get(`/${name}`, (req, res) => res.sendFile(path.join(ASSETS, name)));
     }
     router.get('/session', (req, res) => res.json({
       token: this.token,
-      project: { name: path.basename(this.project.directory) },
+      project: {
+        id: this.sites.id,
+        name: path.basename(this.project.directory),
+      },
     }));
     router.get('/agents', asyncHandler(async (req, res) => {
       res.json({ agents: await discoverAgents() });
@@ -399,6 +417,12 @@ export default class ContentStudio {
       res.json(await this.save(req.query.path, req.body));
     }));
     const json = express.json({ limit: '2mb' });
+    router.get('/sites', asyncHandler(async (req, res) => {
+      res.json(await this.sites.list());
+    }));
+    router.post('/sites/open', mutation, json, asyncHandler(async (req, res) => {
+      res.json(await this.sites.open(req.body));
+    }));
     router.get('/changes', asyncHandler(async (req, res) => {
       res.json(await this.changes.status());
     }));

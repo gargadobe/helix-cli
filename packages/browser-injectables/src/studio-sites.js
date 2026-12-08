@@ -1,0 +1,248 @@
+/*
+ * Copyright 2026 Adobe. All rights reserved.
+ * This file is licensed to you under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License. You may obtain a copy
+ * of the License at http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under
+ * the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
+ * OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ */
+import { iconButton } from './studio-icons.js';
+
+// eslint-disable-next-line import/prefer-default-export
+export function initSites(studio) {
+  const trigger = document.querySelector('#workspace-switcher');
+  if (!trigger) {
+    return;
+  }
+  const dashboard = document.createElement('dialog');
+  dashboard.id = 'sites-dashboard';
+  dashboard.className = 'studio-dialog sites-dashboard';
+  dashboard.setAttribute('aria-labelledby', 'sites-title');
+  dashboard.innerHTML = `
+    <header class="sites-heading"><div><h2 id="sites-title">Local sites</h2>
+    <p class="hint">Your EDS projects, kept on this computer.</p></div></header>
+    <div class="sites-tools"><label class="search"><span class="sr-only">Search local sites</span>
+    <input id="sites-search" type="search" placeholder="Search sites or folders" autocomplete="off"></label>
+    <button type="button" class="quiet" id="sites-refresh">Refresh</button>
+    <button type="button" class="primary" id="sites-add" aria-expanded="false" aria-controls="sites-form">Add site</button></div>
+    <p id="sites-error" class="sites-error" role="alert" hidden></p>
+    <form id="sites-form" class="sites-form" hidden>
+      <h3>Add a local site</h3>
+      <label>Setup<select id="sites-mode"><option value="create">Create new EDS site</option>
+      <option value="existing">Open existing project folder</option></select></label>
+      <label>Local project path<input id="sites-directory" required autocomplete="off" spellcheck="false"
+      placeholder="~/aem-sites/my-site"></label>
+      <label>EDS preview or live URL <span class="hint">(optional)</span>
+      <input id="sites-source" type="url" autocomplete="off" spellcheck="false"
+      placeholder="https://main--site--org.aem.page/"></label>
+      <p class="hint" id="sites-setup-help">Creates the official Adobe boilerplate in a new folder. Add an EDS URL to import its pages over HTTP, or leave it empty for starter content.</p>
+      <p class="hint">Existing files are never replaced. Creating a site downloads the official boilerplate; no dependencies are installed. This does not create a remote repository or publish content.</p>
+      <div class="dialog-actions"><button type="button" class="quiet" id="sites-cancel">Cancel</button>
+      <button type="submit" class="primary" id="sites-submit">Create and open</button></div>
+    </form>
+    <p id="sites-status" class="hint" role="status" aria-live="polite"></p>
+    <ul class="sites-list" aria-label="Local Studio sites"></ul>
+    <footer class="sites-footer"><span class="hint" id="sites-storage"></span></footer>`;
+  const close = iconButton('close', 'Close local sites');
+  dashboard.querySelector('.sites-heading').append(close);
+  document.body.append(dashboard);
+  const $ = (selector) => dashboard.querySelector(selector);
+  const form = $('#sites-form');
+  const error = $('#sites-error');
+  const status = $('#sites-status');
+  const search = $('#sites-search');
+  const mode = $('#sites-mode');
+  const directory = $('#sites-directory');
+  let state;
+  let working = false;
+  let loading = false;
+
+  const showError = (text = '') => {
+    error.textContent = text;
+    error.hidden = !text;
+  };
+  const controls = () => {
+    dashboard.setAttribute('aria-busy', String(working || loading));
+    for (const control of dashboard.querySelectorAll('button, input, select')) {
+      control.disabled = working || (loading && control.id === 'sites-refresh')
+        || control.dataset.unavailable === 'true';
+    }
+  };
+  const setWorking = (value, text = '') => {
+    working = value;
+    status.textContent = text;
+    controls();
+  };
+  const toggleForm = (open) => {
+    form.hidden = !open;
+    $('#sites-add').setAttribute('aria-expanded', String(open));
+    if (open) {
+      directory.focus();
+    } else {
+      $('#sites-add').focus();
+    }
+  };
+  const openSite = (site) => async () => {
+    if (working) {
+      return;
+    }
+    if (site.current) {
+      dashboard.close();
+      return;
+    }
+    showError();
+    setWorking(true, `Opening ${site.name}…`);
+    try {
+      const result = await studio.mutate(`${studio.route}/sites/open`, 'POST', { id: site.id });
+      if (!await studio.navigate(result.url)) {
+        status.textContent = 'Your current draft is preserved. The other site is ready to open.';
+      }
+    } catch (reason) {
+      showError(reason.message);
+    } finally {
+      setWorking(false, status.textContent);
+    }
+  };
+  const render = () => {
+    const list = $('.sites-list');
+    const query = search.value.trim().toLowerCase();
+    const sites = (state?.sites || []).filter((site) => (
+      `${site.name} ${site.directory} ${site.source || ''}`.toLowerCase().includes(query)
+    ));
+    list.replaceChildren();
+    for (const site of sites) {
+      const item = document.createElement('li');
+      item.className = 'site-entry';
+      item.toggleAttribute('data-current', site.current);
+      const text = document.createElement('div');
+      text.className = 'site-description';
+      const heading = document.createElement('strong');
+      heading.textContent = site.name;
+      const folder = document.createElement('span');
+      folder.className = 'hint site-directory';
+      folder.textContent = site.directory;
+      folder.title = site.directory;
+      const source = document.createElement('span');
+      source.className = 'hint site-source';
+      source.textContent = site.source || 'Local content · no EDS URL';
+      source.title = site.source || '';
+      text.append(heading, folder, source);
+      const actions = document.createElement('div');
+      actions.className = 'site-actions';
+      const badge = document.createElement('span');
+      badge.className = 'site-status hint';
+      badge.dataset.running = String(site.running);
+      badge.textContent = site.running ? 'Running' : 'Not running';
+      if (!site.available) {
+        badge.textContent = 'Folder missing';
+      }
+      if (site.current) {
+        badge.textContent = 'Current';
+      }
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'quiet';
+      open.textContent = site.current ? 'Return to site' : 'Open site';
+      open.setAttribute('aria-label', `${open.textContent} ${site.name}`);
+      open.dataset.unavailable = String(!site.available);
+      open.addEventListener('click', openSite(site));
+      actions.append(badge, open);
+      item.append(text, actions);
+      list.append(item);
+    }
+    if (!sites.length) {
+      const item = document.createElement('li');
+      item.className = 'empty';
+      item.textContent = query ? 'No matching sites. Try another name or folder.'
+        : 'No sites loaded. Refresh to try again, or add an existing project.';
+      list.append(item);
+    }
+    controls();
+  };
+  const refresh = async () => {
+    if (loading || working) {
+      return;
+    }
+    loading = true;
+    controls();
+    status.textContent = 'Checking local sites…';
+    showError();
+    try {
+      state = await studio.request(`${studio.route}/sites`);
+      $('#sites-storage').textContent = `Site registry: ${state.registry}. Project content stays in its own folder.`;
+      if (!directory.value) {
+        directory.value = `${state.defaultDirectory}/my-site`;
+      }
+      status.textContent = `${state.sites.length} local site${state.sites.length === 1 ? '' : 's'}`;
+      render();
+    } catch (reason) {
+      showError(reason.message);
+      status.textContent = 'Could not load local sites. Use Refresh to retry.';
+    } finally {
+      loading = false;
+      controls();
+    }
+  };
+  close.addEventListener('click', () => {
+    if (!working) {
+      dashboard.close();
+    }
+  });
+  dashboard.addEventListener('cancel', (event) => {
+    if (working) {
+      event.preventDefault();
+    }
+  });
+  dashboard.addEventListener('close', () => trigger.focus({ preventScroll: true }));
+  trigger.addEventListener('click', () => {
+    dashboard.showModal();
+    search.focus();
+    refresh();
+  });
+  $('#sites-refresh').addEventListener('click', refresh);
+  $('#sites-add').addEventListener('click', () => toggleForm(form.hidden));
+  $('#sites-cancel').addEventListener('click', () => toggleForm(false));
+  search.addEventListener('input', render);
+  mode.addEventListener('change', () => {
+    const create = mode.value === 'create';
+    $('#sites-submit').textContent = create ? 'Create and open' : 'Open project';
+    $('#sites-setup-help').textContent = create
+      ? 'Creates the official Adobe boilerplate in a new folder. Add an EDS URL to import its pages over HTTP, or leave it empty for starter content.'
+      : 'Choose a local EDS code project with Git already initialized. Add its preview/live URL if content has not been imported. Existing local content is preserved.';
+  });
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (working || !form.reportValidity()) {
+      return;
+    }
+    showError();
+    setWorking(true, mode.value === 'create'
+      ? 'Creating your site and preparing Studio… This may take a moment.'
+      : 'Starting Studio and importing missing content if needed…');
+    let ready = false;
+    try {
+      const result = await studio.mutate(`${studio.route}/sites/open`, 'POST', {
+        mode: mode.value,
+        directory: directory.value.trim(),
+        source: $('#sites-source').value.trim(),
+      });
+      ready = true;
+      if (!await studio.navigate(result.url)) {
+        status.textContent = 'Site is ready. Your current draft is preserved; use Open site when ready.';
+      }
+    } catch (reason) {
+      showError(reason.message);
+      status.textContent = 'The current workspace has not been changed.';
+    } finally {
+      setWorking(false, status.textContent);
+      if (ready) {
+        const notice = status.textContent;
+        await refresh();
+        status.textContent = notice;
+      }
+    }
+  });
+}

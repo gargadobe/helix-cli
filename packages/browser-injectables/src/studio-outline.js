@@ -231,6 +231,8 @@ export function initOutline(studio) {
     return;
   }
   const inspector = document.querySelector('#inspector');
+  const collapsed = new WeakSet();
+  outline.classList.add('outline', 'studio-tree');
   const addSection = document.querySelector('#add-section');
   addSection.dataset.idle = '';
   addSection.dataset.edit = '';
@@ -284,7 +286,13 @@ export function initOutline(studio) {
     if (extra) {
       text.append(element('small', { textContent: extra }));
     }
-    const button = element('button', { type: 'button', className: 'select' }, icon(className), text);
+    const spacer = element('span', { className: 'tree-chevron' });
+    spacer.setAttribute('aria-hidden', 'true');
+    const button = element('button', {
+      type: 'button',
+      className: 'select tree-row',
+      title: [label(node), extra, excerpt(node, 160)].filter(Boolean).join('\n'),
+    }, spacer, icon(className), text);
     if (studio.selected === node) {
       button.setAttribute('aria-current', 'true');
     }
@@ -304,7 +312,35 @@ export function initOutline(studio) {
         const style = sectionStyle(node);
         const li = item(node, 'section', style ? `Style: ${style}` : '');
         li.append(structureActions(node));
-        const children = element('ol');
+        const children = element('ol', {
+          className: 'tree-children',
+          id: `outline-section-${outline.children.length}`,
+          hidden: collapsed.has(node),
+        });
+        const toggle = iconButton('chevron-right', `Collapse ${label(node)}`, { className: 'tree-toggle' });
+        toggle.setAttribute('aria-controls', children.id);
+        const updateToggle = () => {
+          const title = `${children.hidden ? 'Expand' : 'Collapse'} ${label(node)}`;
+          toggle.setAttribute('aria-expanded', String(!children.hidden));
+          toggle.setAttribute('aria-label', title);
+          toggle.dataset.tip = title;
+        };
+        updateToggle();
+        toggle.addEventListener('click', () => {
+          children.hidden = !children.hidden;
+          if (children.hidden) {
+            collapsed.add(node);
+            if (studio.selected !== node && node.contains(studio.selected)) {
+              studio.select(node);
+              outline.querySelector(`#${children.id}`).parentElement.querySelector('.tree-toggle').focus();
+              return;
+            }
+          } else {
+            collapsed.delete(node);
+          }
+          updateToggle();
+        });
+        li.prepend(toggle);
         let text = [];
         const flush = () => {
           if (text.length) {
@@ -482,5 +518,11 @@ export function initOutline(studio) {
       inspect();
     }
   });
-  studio.on('select', refresh);
+  studio.on('select', () => {
+    const section = studio.selected?.parentElement;
+    if (isSection(section)) {
+      collapsed.delete(section);
+    }
+    refresh();
+  });
 }

@@ -84,6 +84,15 @@ describe('aem create', () => {
     assert.equal(calls.length, 0);
   });
 
+  it('leaves content absent when Studio will import an existing EDS source', async () => {
+    const target = await new MockedCreate({ info() {} })
+      .withDirectory(root).withTarget('imported-site').withStarterContent(false)
+      .run();
+    await assert.rejects(fs.stat(path.join(target, 'content')), { code: 'ENOENT' });
+    assert.ok((await fs.stat(path.join(target, '.git'))).isDirectory());
+    assert.equal(await fs.readFile(path.join(target, 'LICENSE'), 'utf8'), 'template');
+  });
+
   it('cleans staging after a download failure without creating the destination', async () => {
     const BrokenCreate = await esmock('../src/create.cmd.js', {
       child_process: { execFile: (command, args, callback) => callback(new Error('offline')) },

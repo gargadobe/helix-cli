@@ -10,6 +10,7 @@
  * governing permissions and limitations under the License.
  */
 import { createContentComparison } from './studio-comparison.js';
+import { icon } from './studio-icons.js';
 
 function fileTree(files, renderFile, expanded, target) {
   const root = { folders: new Map(), files: [] };
@@ -32,6 +33,7 @@ function fileTree(files, renderFile, expanded, target) {
   const compare = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
   const render = (node) => {
     const list = document.createElement('ul');
+    list.className = 'tree-children';
     for (const [name, folder] of [...node.folders].sort(([a], [b]) => compare(a, b))) {
       const item = document.createElement('li');
       item.className = 'change-folder';
@@ -40,13 +42,18 @@ function fileTree(files, renderFile, expanded, target) {
       details.dataset.changeFolder = key;
       details.open = expanded.get(key) ?? true;
       const summary = document.createElement('summary');
+      summary.className = 'tree-row';
+      summary.title = folder.path;
+      const chevron = icon('chevron-right');
+      chevron.classList.add('tree-chevron');
       const label = document.createElement('span');
+      label.className = 'tree-name';
       label.textContent = name;
       const count = document.createElement('span');
-      count.className = 'badge';
+      count.className = 'badge tree-count';
       count.textContent = folder.count;
       count.setAttribute('aria-label', `${folder.count} changed files`);
-      summary.append(label, count);
+      summary.append(chevron, icon('folder'), label, count);
       details.append(summary, render(folder));
       item.append(details);
       list.append(item);
@@ -57,7 +64,7 @@ function fileTree(files, renderFile, expanded, target) {
     return list;
   };
   const tree = render(root);
-  tree.className = 'change-files';
+  tree.className = 'change-files studio-tree';
   tree.setAttribute('aria-label', `${target === 'code' ? 'Code' : 'Content'} changed files`);
   return tree;
 }
@@ -92,6 +99,20 @@ export function initChanges(studio) {
     review.click();
   });
   const expanded = new Map();
+  const activeFiles = new Map();
+  const markCurrent = (target, path) => {
+    activeFiles.set(target, path);
+    for (const row of list.querySelectorAll(`#changes-${target} .change-file`)) {
+      const button = row.querySelector('[data-change-path]');
+      const current = button.dataset.changePath === path;
+      row.toggleAttribute('data-current', current);
+      if (current) {
+        button.setAttribute('aria-current', 'true');
+      } else {
+        button.removeAttribute('aria-current');
+      }
+    }
+  };
   const selectedContent = new Set();
   let selectionInitialized = false;
   let revealSelection = false;
@@ -121,8 +142,10 @@ export function initChanges(studio) {
     for (const section of list.children) {
       section.hidden = section.id !== `changes-${target}`;
     }
-    const selected = list.querySelector('[data-da-file]:checked')?.dataset.daFile;
+    const selected = activeFiles.get('content')
+      || list.querySelector('[data-da-file]:checked')?.dataset.daFile;
     if (target === 'content' && selected) {
+      markCurrent(target, selected);
       comparison?.show(selected);
     } else if (document.querySelector('.workspace')?.classList.contains('reviewing-changes')) {
       comparison?.empty();
@@ -396,6 +419,7 @@ export function initChanges(studio) {
   };
   const showDiff = async (target, file) => {
     diffGeneration += 1;
+    markCurrent(target, file);
     if (target === 'content' && comparison) {
       if (diff.open) {
         diff.close();
@@ -492,7 +516,7 @@ export function initChanges(studio) {
   };
   const fileRow = (target, group) => (file) => {
     const item = document.createElement('li');
-    item.className = 'change-file';
+    item.className = 'change-file tree-row';
     if (group.mode === 'http' && !group.canConnect) {
       const label = document.createElement('label');
       label.className = 'change-select';
@@ -510,6 +534,7 @@ export function initChanges(studio) {
           if (remaining) {
             await showDiff('content', remaining);
           } else {
+            markCurrent('content', null);
             comparison.empty();
           }
         }
@@ -520,6 +545,11 @@ export function initChanges(studio) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'quiet';
+    button.dataset.changePath = file.path;
+    if (activeFiles.get(target) === file.path) {
+      item.setAttribute('data-current', '');
+      button.setAttribute('aria-current', 'true');
+    }
     button.title = file.path;
     button.setAttribute('aria-label', `Compare ${file.path} (${file.status})`);
     const badge = document.createElement('span');
@@ -529,7 +559,10 @@ export function initChanges(studio) {
     const name = document.createElement('span');
     name.className = 'change-file-name';
     name.textContent = file.path.split('/').pop();
-    button.append(name, badge);
+    const spacer = document.createElement('span');
+    spacer.className = 'tree-chevron';
+    spacer.setAttribute('aria-hidden', 'true');
+    button.append(spacer, icon(target === 'code' ? 'code' : 'pages'), name, badge);
     button.addEventListener('click', () => showDiff(target, file.path));
     item.append(button);
     return item;
@@ -551,6 +584,9 @@ export function initChanges(studio) {
       list.replaceChildren();
       for (const target of ['content', 'code']) {
         const group = state[target];
+        if (!group.files.some((file) => file.path === activeFiles.get(target))) {
+          activeFiles.delete(target);
+        }
         if (group.mode === 'http' && !group.canConnect) {
           if (!selectionInitialized) {
             group.reviewed.forEach((file) => selectedContent.add(file));
@@ -661,12 +697,14 @@ export function initChanges(studio) {
       renderAuth();
       pollAuth();
       updateDraft();
-      const selected = selectedPaths()[0];
-      if (activeTab === 'content' && selected && (revealSelection || !comparison?.file)) {
-        comparison?.show(selected, revealSelection);
-      } else if (comparison?.file && !state.content.files
+      if (comparison?.file && !state.content.files
         .some((file) => file.path === comparison.file)) {
         comparison.empty();
+      }
+      const selected = activeFiles.get('content') || selectedPaths()[0];
+      if (activeTab === 'content' && selected && (revealSelection || !comparison?.file)) {
+        markCurrent('content', selected);
+        comparison?.show(selected, revealSelection);
       }
       if (!comparison?.file && document.querySelector('.workspace')?.classList.contains('reviewing-changes')) {
         comparison?.empty(state[activeTab].files.length

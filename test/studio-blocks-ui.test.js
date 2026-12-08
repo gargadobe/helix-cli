@@ -98,6 +98,7 @@ describe('Blocks UI reuse in AEM Studio', () => {
     const result = await blocks.list('blocks-ui');
     assert.deepEqual(result.blocks.map(({ name }) => name), ['accordion', 'custom']);
     assert.equal(result.blocks[0].inProject, false);
+    assert.equal(result.blocks[0].exampleUrl, 'https://gargadobe.github.io/blocks-ui/previews/accordion/');
     assert.match(result.blocks[1].conflict, /never overwritten/);
     assert.equal(result.blocks[1].inProject, false);
     assert.equal((await blocks.list('project')).blocks[0].origin, 'project');

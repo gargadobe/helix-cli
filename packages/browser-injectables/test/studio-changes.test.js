@@ -202,6 +202,41 @@ describe('Studio Changes panel', () => {
     assert.isFalse(panel.querySelector('[data-change-folder="code:blocks/cards/"]').open);
     assert.isFalse(panel.querySelector('#changes-code').hidden);
     assert.equal(panel.querySelector('#changes-message').value, 'Keep this commit draft');
+    assert.exists(panel.querySelector('[data-change-path="blocks/cards/cards.js"][aria-current]'));
+    assert.isNull(folder.getAttribute('role'));
+  });
+
+  it('aligns folder and file icons with compact rows and one indentation step', async () => {
+    state.code.files.push({ path: 'blocks/cards.js', status: 'added' });
+    Object.assign(state.content, {
+      mode: 'http',
+      canReview: true,
+      reviewed: [],
+      files: [{ path: 'blocks/index.html', status: 'modified' }],
+    });
+    const stylesheet = document.createElement('link');
+    stylesheet.rel = 'stylesheet';
+    stylesheet.href = new URL('../src/studio.css', import.meta.url).href;
+    await new Promise((resolve) => {
+      stylesheet.onload = resolve;
+      panel.append(stylesheet);
+    });
+    panel.style.width = '280px';
+    await open();
+    const contentFolder = panel.querySelector('#changes-content summary');
+    const contentFile = panel.querySelector('#changes-content .change-file');
+    assert.equal(contentFolder.getBoundingClientRect().height, 32);
+    assert.equal(contentFile.getBoundingClientRect().height, 32);
+    assert.equal(contentFile.getBoundingClientRect().left
+      - contentFolder.getBoundingClientRect().left, 16);
+    assert.equal(contentFile.querySelector('button > svg').getBoundingClientRect().left
+      - contentFolder.querySelector('svg:not(.tree-chevron)').getBoundingClientRect().left, 16);
+    panel.querySelector('#changes-tab-code').click();
+    const codeFolder = panel.querySelector('#changes-code summary');
+    const codeFile = panel.querySelector('[data-change-path="blocks/cards.js"]').parentElement;
+    assert.equal(codeFile.getBoundingClientRect().height, 32);
+    assert.equal(codeFile.querySelector('button > svg').getBoundingClientRect().left
+      - codeFolder.querySelector('svg:not(.tree-chevron)').getBoundingClientRect().left, 16);
   });
 
   it('starts and cancels Adobe sign-in without connecting or uploading content', async () => {
@@ -799,6 +834,48 @@ describe('Studio Changes panel', () => {
     panel.querySelector('[data-da-file="nav.html"]').click();
     await waitFor(() => panel.querySelector('.comparison-context').textContent.includes('index.html'));
     panel.querySelector('[data-da-file="index.html"]').click();
+    assert.include(panel.querySelector('.content-comparison').textContent, 'Select a changed file');
+    assert.equal(mutations.length, 0);
+  });
+
+  it('tracks the compared row independently from publication selection across refresh and tabs', async () => {
+    Object.assign(state.content, {
+      mode: 'http',
+      canReview: true,
+      reviewed: ['index.html'],
+      files: [{ path: 'index.html', status: 'modified' }, { path: 'nav.html', status: 'modified' }],
+    });
+    const current = () => [...panel.querySelectorAll('#changes-content [data-change-path][aria-current]')]
+      .map((button) => button.dataset.changePath);
+    const refresh = async () => {
+      const previous = panel.querySelector('#changes-content');
+      panel.querySelector('#changes-refresh').click();
+      await waitFor(() => panel.querySelector('#changes-content') !== previous);
+    };
+    await open();
+    assert.deepEqual(current(), ['index.html']);
+    panel.querySelector('[data-change-path="nav.html"]').click();
+    assert.deepEqual(current(), ['nav.html']);
+    assert.isFalse(panel.querySelector('[data-da-file="nav.html"]').checked);
+    panel.querySelector('[data-da-file="nav.html"]').click();
+    assert.isTrue(panel.querySelector('[data-da-file="index.html"]').checked);
+    assert.deepEqual(current(), ['nav.html']);
+    await refresh();
+    assert.deepEqual(current(), ['nav.html']);
+    panel.querySelector('#changes-tab-code').click();
+    panel.querySelector('#changes-tab-content').click();
+    assert.deepEqual(current(), ['nav.html']);
+    assert.include(panel.querySelector('.comparison-context').textContent, 'nav.html');
+    panel.querySelector('[data-da-file="nav.html"]').click();
+    assert.deepEqual(current(), ['index.html']);
+    panel.querySelector('[data-da-file="index.html"]').click();
+    assert.deepEqual(current(), []);
+    await refresh();
+    assert.deepEqual(current(), []);
+    panel.querySelector('[data-change-path="nav.html"]').click();
+    state.content.files.pop();
+    await refresh();
+    assert.deepEqual(current(), []);
     assert.include(panel.querySelector('.content-comparison').textContent, 'Select a changed file');
     assert.equal(mutations.length, 0);
   });

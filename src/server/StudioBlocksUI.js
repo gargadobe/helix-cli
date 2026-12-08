@@ -96,7 +96,7 @@ export default class StudioBlocksUI {
         : entry.name.split('-').map((word) => word[0].toUpperCase() + word.slice(1)).join(' '),
       description: typeof entry.description === 'string' ? entry.description.slice(0, 500) : 'Reusable block from Blocks UI.',
       sourceUrl: `https://github.com/gargadobe/blocks-ui/tree/main/blocks/${entry.name}`,
-      exampleUrl: `${BLOCKS_UI_ORIGIN}/blocks/${entry.name}/`,
+      exampleUrl: `${BLOCKS_UI_ORIGIN}/previews/${entry.name}/`,
       inBlocksUI: true,
       sampleSource: 'blocks-ui',
       licenseStatus: 'pending',

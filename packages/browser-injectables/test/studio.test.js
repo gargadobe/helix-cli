@@ -377,6 +377,52 @@ describe('Local content Studio browser', () => {
     assert.exists(doc.querySelector('[data-name="accordion"]'));
   });
 
+  it('previews a block in a dialog without navigating or changing an unsaved document', async () => {
+    edit('Keep this draft');
+    const location = frame.contentWindow.location.href;
+    frame.contentWindow.blocks[0].exampleUrl = new URL('./studio-preview.html', import.meta.url).href;
+    doc.querySelector('#block-refresh').click();
+    await waitFor(() => doc.querySelector('[aria-label="Preview Hero"]'));
+    const button = doc.querySelector('[aria-label="Preview Hero"]');
+    assert.equal(button.tagName, 'BUTTON');
+    button.click();
+    const preview = doc.querySelector('.block-preview');
+    assert.isTrue(preview.open);
+    assert.equal(preview.querySelector('h2').textContent, 'Hero preview');
+    assert.equal(preview.querySelector('iframe').getAttribute('sandbox'), 'allow-scripts');
+    assert.equal(frame.contentWindow.location.href, location);
+    assert.equal(doc.querySelector('#document').contentDocument.body, editor);
+    assert.equal(editor.querySelector('p').textContent, 'Keep this draft');
+    assert.isFalse(doc.querySelector('#save').disabled);
+    preview.querySelector('[aria-label="Close block preview"]').click();
+    await waitFor(() => !preview.querySelector('iframe') && doc.activeElement === button);
+    assert.isFalse(doc.querySelector('#save').disabled);
+    assert.isUndefined(frame.contentWindow.installSource);
+  });
+
+  it('switches block preview width and reloads failed examples without reusing a stale frame', async () => {
+    frame.contentWindow.blocks[0].exampleUrl = new URL('./studio-preview.html', import.meta.url).href;
+    doc.querySelector('#block-refresh').click();
+    await waitFor(() => doc.querySelector('[aria-label="Preview Hero"]'));
+    doc.querySelector('[aria-label="Preview Hero"]').click();
+    const preview = doc.querySelector('.block-preview');
+    const original = preview.querySelector('iframe');
+    await waitFor(() => preview.querySelector('.block-preview-stage').getAttribute('aria-busy') === 'false');
+    preview.querySelector('[aria-label="Mobile block preview"]').click();
+    assert.equal(preview.querySelector('.block-preview-stage').dataset.width, 'mobile');
+    assert.equal(preview.querySelector('[aria-label="Mobile block preview"]').getAttribute('aria-pressed'), 'true');
+    original.dispatchEvent(new Event('error'));
+    assert.include(preview.querySelector('[role="status"]').textContent, 'Could not load');
+    preview.querySelector('[aria-label="Reload block preview"]').click();
+    const next = preview.querySelector('iframe');
+    assert.notEqual(next, original);
+    assert.equal(preview.querySelector('.block-preview-stage').dataset.width, 'mobile');
+    original.dispatchEvent(new Event('error'));
+    assert.notInclude(preview.querySelector('[role="status"]').textContent, 'Could not load');
+    preview.close();
+    await waitFor(() => !preview.querySelector('iframe'));
+  });
+
   it('blocks conflicting library actions instead of reusing a different same-name project block', async () => {
     frame.contentWindow.blocksUI = [{
       name: 'hero',
@@ -650,6 +696,67 @@ describe('Local content Studio browser', () => {
     assert.equal(editor.children.length, 2);
     doc.querySelector('#undo').click();
     assert.equal(editor.children.length, 3);
+  });
+
+  it('collapses the selected Outline descendant without editing, preserves disclosure state and reveals editor selection', async () => {
+    doc.querySelector('#tab-outline').click();
+    const outline = doc.querySelector('#outline');
+    outline.querySelector('.block > .select').click();
+    outline.querySelector('.tree-toggle').click();
+    let toggle = outline.querySelector('.tree-toggle');
+    assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(doc.activeElement, toggle);
+    assert.isTrue(outline.querySelector('.tree-children').hidden);
+    assert.equal(outline.querySelector('[aria-current]').title.split('\n')[0], 'Section 1');
+    assert.isTrue(doc.querySelector('#save').disabled);
+    assert.isTrue(doc.querySelector('#undo').disabled);
+
+    edit('Typing while the section is collapsed');
+    toggle = outline.querySelector('.tree-toggle');
+    assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+    assert.isTrue(outline.querySelector('.tree-children').hidden);
+    toggle.click();
+    assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+    assert.isFalse(outline.querySelector('.tree-children').hidden);
+    toggle.click();
+
+    editor.focus();
+    const selection = editor.ownerDocument.defaultView.getSelection();
+    const range = editor.ownerDocument.createRange();
+    range.selectNodeContents(editor.querySelector('p'));
+    selection.removeAllRanges();
+    selection.addRange(range);
+    editor.ownerDocument.dispatchEvent(new Event('selectionchange'));
+    await waitFor(() => outline.querySelector('.tree-toggle').getAttribute('aria-expanded') === 'true');
+    assert.exists(outline.querySelector('.block > .select[aria-current]'));
+    assert.isNull(outline.getAttribute('role'));
+    doc.querySelector('#undo').click();
+    assert.equal(editor.querySelector('p').textContent, 'Original');
+    assert.isTrue(doc.querySelector('#save').disabled);
+  });
+
+  it('uses the same compact row height and single indentation step in Pages and Outline', async () => {
+    const stylesheet = doc.createElement('link');
+    stylesheet.rel = 'stylesheet';
+    stylesheet.href = new URL('../src/studio.css', import.meta.url).href;
+    await new Promise((resolve) => {
+      stylesheet.onload = resolve;
+      doc.head.append(stylesheet);
+    });
+    await showPageTree();
+    doc.querySelector('#tab-pages').click();
+    doc.querySelector('[data-folder-path="/communities"] > .select').click();
+    const folder = doc.querySelector('[data-folder-path="/communities"]');
+    const row = folder.querySelector('.tree-row');
+    const child = folder.querySelector('.tree-children .tree-row');
+    assert.equal(row.getBoundingClientRect().height, 32);
+    assert.equal(child.getBoundingClientRect().left - row.getBoundingClientRect().left, 16);
+    doc.querySelector('#tab-outline').click();
+    const section = doc.querySelector('#outline .section > .select');
+    const block = doc.querySelector('#outline .block > .select');
+    assert.equal(section.getBoundingClientRect().height, 32);
+    assert.equal(block.getBoundingClientRect().height, 32);
+    assert.equal(block.getBoundingClientRect().left - section.getBoundingClientRect().left, 16);
   });
 
   it('deletes hovered blocks, images and sections from floating buttons only after confirmation', async () => {

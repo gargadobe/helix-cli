@@ -70,7 +70,7 @@ export function initPages(studio) {
   const expanded = new Set();
   const searchExpansion = new Map();
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-  list.classList.add('page-tree');
+  list.classList.add('page-tree', 'studio-tree');
   form.querySelector('button').dataset.idle = '';
   toggle.addEventListener('click', () => toggleForm(toggle, form));
 
@@ -131,9 +131,9 @@ export function initPages(studio) {
           item.dataset.pagePath = page.path;
         }
         const row = document.createElement('div');
-        row.className = 'select page-tree-row';
+        row.className = 'select page-tree-row tree-row';
         const chevron = folder ? icon('chevron-right') : document.createElement('span');
-        chevron.classList.add('page-tree-chevron');
+        chevron.classList.add('page-tree-chevron', 'tree-chevron');
         chevron.setAttribute('aria-hidden', 'true');
         const text = document.createElement('span');
         text.className = 'label';
@@ -147,7 +147,7 @@ export function initPages(studio) {
         row.append(chevron, icon(symbol), text);
         if (folder) {
           const total = document.createElement('small');
-          total.className = 'page-tree-count';
+          total.className = 'page-tree-count tree-count';
           total.textContent = node.count;
           row.append(total);
         }
@@ -181,6 +181,7 @@ export function initPages(studio) {
         item.append(row);
         if (folder) {
           const group = document.createElement('ul');
+          group.className = 'tree-children';
           group.setAttribute('role', 'group');
           group.hidden = !open;
           appendBranch(node, group, level + 1);

@@ -1,0 +1,359 @@
+/*
+ * Copyright 2026 Adobe. All rights reserved.
+ * This file is licensed to you under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License. You may obtain a copy
+ * of the License at http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under
+ * the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
+ * OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ */
+import crypto from 'crypto';
+import path from 'path';
+import os from 'os';
+import fs from 'fs/promises';
+import { fork } from 'child_process';
+import { fileURLToPath } from 'url';
+import { readSiteSource, siteOrigin } from '../content/site-import.js';
+
+const ROUTE = '/.aem/cli/studio';
+const WORKER = fileURLToPath(new URL('./StudioSiteWorker.js', import.meta.url));
+const identifier = (directory) => crypto.createHash('sha256').update(directory).digest('hex');
+const fail = (status, message) => {
+  throw Object.assign(new Error(message), { status });
+};
+const exists = (file) => fs.lstat(file).catch((error) => {
+  if (error.code === 'ENOENT') {
+    return null;
+  }
+  throw error;
+});
+
+function localUrl(value) {
+  try {
+    const url = new URL(value);
+    if (['http:', 'https:'].includes(url.protocol)
+      && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
+      && url.port && url.pathname === ROUTE && !url.search && !url.hash
+      && !url.username && !url.password) {
+      return url.href;
+    }
+  } catch { /* Invalid or stale registry entry. */ }
+  return null;
+}
+
+async function privateDirectory(directory) {
+  const stat = await exists(directory);
+  if (!stat) {
+    await fs.mkdir(directory, { mode: 0o700 }).catch((error) => {
+      if (error.code !== 'EEXIST') {
+        throw error;
+      }
+    });
+  }
+  const current = await fs.lstat(directory);
+  if (!current.isDirectory() || current.isSymbolicLink()) {
+    fail(403, 'The Studio registry must use real directories, not symbolic links.');
+  }
+}
+
+function launchWorker(options, created, started) {
+  return new Promise((resolve, reject) => {
+    const child = fork(WORKER, [], {
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    });
+    started(child);
+    let finished = false;
+    const timer = setTimeout(() => {
+      finished = true;
+      child.kill('SIGTERM');
+      reject(Error('Site startup timed out. Any created project files have been kept; use Open existing folder to retry.'));
+    }, 180000);
+    const finish = (error, result) => {
+      if (finished) {
+        return;
+      }
+      finished = true;
+      clearTimeout(timer);
+      if (error) {
+        child.kill('SIGTERM');
+        reject(error);
+      } else {
+        resolve({ ...result, child });
+      }
+    };
+    child.on('message', (message) => {
+      if (message.type === 'created') {
+        created().catch(() => {});
+      }
+      if (message.type === 'ready') {
+        finish(null, message);
+      }
+      if (message.type === 'error') {
+        finish(Error(message.message));
+      }
+    });
+    child.once('error', (error) => finish(error));
+    child.once('exit', () => finish(Error('The site stopped before it was ready. Project files have been kept.')));
+    child.send(options, (error) => {
+      if (error) {
+        finish(error);
+      }
+    });
+  });
+}
+
+export default class StudioSites {
+  constructor(project, server, {
+    directory = path.join(os.homedir(), '.aem', 'aem-studio'),
+    launch = launchWorker,
+  } = {}) {
+    this.project = project;
+    this.server = server;
+    this.directory = directory;
+    this.launch = launch;
+    this.children = new Set();
+    this.pending = null;
+    this.closed = false;
+  }
+
+  get id() {
+    return identifier(this.project.directory);
+  }
+
+  async initialize() {
+    if (!this.initialized) {
+      this.initialized = (async () => {
+        await privateDirectory(path.dirname(this.directory));
+        await privateDirectory(this.directory);
+        await privateDirectory(path.join(this.directory, 'sites'));
+      })().catch((error) => {
+        this.initialized = null;
+        throw error;
+      });
+    }
+    await this.initialized;
+  }
+
+  async remember(directory, values = {}) {
+    await this.initialize();
+    const id = identifier(directory);
+    const file = path.join(this.directory, 'sites', `${id}.json`);
+    const old = await this.readRecord(file) || {};
+    const record = {
+      ...old,
+      id,
+      name: path.basename(directory),
+      directory,
+      source: old.source || null,
+      url: old.url || null,
+      lastOpened: new Date().toISOString(),
+      ...values,
+    };
+    const temporary = `${file}.${crypto.randomBytes(8).toString('hex')}.tmp`;
+    try {
+      await fs.writeFile(temporary, `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+      await fs.rename(temporary, file);
+    } finally {
+      await fs.unlink(temporary).catch(() => {});
+    }
+    return record;
+  }
+
+  // Registry records never contain tokens; endpoints are probed before reuse.
+  // eslint-disable-next-line class-methods-use-this
+  async readRecord(file) {
+    const stat = await exists(file);
+    if (!stat) {
+      return null;
+    }
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536) {
+      fail(403, 'A Studio site record is not a regular local metadata file.');
+    }
+    const record = JSON.parse(await fs.readFile(file, 'utf8'));
+    if (!path.isAbsolute(record.directory || '') || record.id !== identifier(record.directory)
+      || typeof record.lastOpened !== 'string') {
+      fail(400, 'A Studio site record is invalid. Project files have not been changed.');
+    }
+    record.url = localUrl(record.url);
+    record.source = record.source ? siteOrigin(record.source) : null;
+    return record;
+  }
+
+  async registerCurrent() {
+    if (!this.registration) {
+      this.registration = (async () => {
+        const source = this.project.proxyUrl
+          ? siteOrigin(String(this.project.proxyUrl))
+          : await readSiteSource(this.project.directory);
+        const url = `${this.server.scheme}://${this.server.hostname}:${this.server.port}${ROUTE}`;
+        return this.remember(this.project.directory, { source, url: localUrl(url) });
+      })().catch((error) => {
+        this.registration = null;
+        throw error;
+      });
+    }
+    return this.registration;
+  }
+
+  // eslint-disable-next-line class-methods-use-this
+  async online(record) {
+    if (!record.url) {
+      return false;
+    }
+    try {
+      const response = await fetch(`${record.url}/session`, {
+        signal: AbortSignal.timeout(1200), redirect: 'error',
+      });
+      return response.ok && (await response.json()).project?.id === record.id;
+    } catch {
+      return false;
+    }
+  }
+
+  async list() {
+    await this.registerCurrent();
+    const files = (await fs.readdir(path.join(this.directory, 'sites')))
+      .filter((name) => /^[a-f0-9]{64}\.json$/.test(name));
+    const sites = await Promise.all(files.map(async (file) => {
+      const record = await this.readRecord(path.join(this.directory, 'sites', file));
+      if (!record) {
+        return null;
+      }
+      const available = !!(await exists(record.directory))?.isDirectory();
+      return {
+        ...record,
+        current: record.id === this.id,
+        available,
+        running: available && await this.online(record),
+      };
+    }));
+    return {
+      sites: sites.filter(Boolean).sort((a, b) => b.lastOpened.localeCompare(a.lastOpened)),
+      registry: this.directory,
+      defaultDirectory: path.join(this.directory, 'projects'),
+    };
+  }
+
+  async open(body) {
+    if (this.closed) {
+      fail(503, 'Studio is shutting down.');
+    }
+    if (this.pending) {
+      fail(409, 'Another site is starting. Wait for it to finish.');
+    }
+    this.pending = this.openSite(body);
+    try {
+      return await this.pending;
+    } finally {
+      this.pending = null;
+    }
+  }
+
+  async openSite(body) {
+    await this.initialize();
+    let directory;
+    let source;
+    let create = false;
+    if (body?.id) {
+      if (typeof body.id !== 'string' || !/^[a-f0-9]{64}$/.test(body.id)) {
+        fail(400, 'Choose a known Studio site.');
+      }
+      const record = await this.readRecord(path.join(this.directory, 'sites', `${body.id}.json`));
+      if (!record) {
+        fail(404, 'This site is not in the local registry.');
+      }
+      if (await this.online(record)) {
+        await this.remember(record.directory);
+        return { url: record.url, id: record.id };
+      }
+      ({ directory, source } = record);
+    } else {
+      if (!['create', 'existing'].includes(body?.mode)) {
+        fail(400, 'Choose Create new site or Open existing folder.');
+      }
+      if (typeof body.directory !== 'string' || body.directory.length > 4096 || body.directory.includes('\0')) {
+        fail(400, 'Enter an absolute local project path.');
+      }
+      directory = body.directory.trim().replace(/^~(?=\/|$)/, os.homedir());
+      if (!path.isAbsolute(directory)) {
+        fail(400, 'Enter an absolute local project path, or use ~/.');
+      }
+      directory = path.resolve(directory);
+      try {
+        if (body.source !== undefined && typeof body.source !== 'string') {
+          throw Error('Invalid URL.');
+        }
+        source = body.source?.trim() ? siteOrigin(body.source.trim()) : null;
+      } catch {
+        fail(400, 'Use an HTTP(S) EDS URL without credentials.');
+      }
+      create = body.mode === 'create';
+    }
+    const stat = await exists(directory);
+    if (create && stat) {
+      fail(409, 'That folder already exists. Choose Open existing folder or a new path.');
+    }
+    if (!create) {
+      if (!stat?.isDirectory()) {
+        fail(404, 'The project folder is missing or is not a directory.');
+      }
+      directory = await fs.realpath(directory);
+      const [runtime, legacy, head, content, git] = await Promise.all(
+        ['scripts/aem.js', 'scripts/lib-franklin.js', 'head.html', 'content', '.git']
+          .map((name) => exists(path.join(directory, name))),
+      );
+      if ((!runtime && !legacy && !(head && content)) || !git) {
+        fail(400, 'Choose an EDS code project with a local Git repository. This action does not clone code.');
+      }
+      const record = await this.readRecord(path.join(this.directory, 'sites', `${identifier(directory)}.json`));
+      if (record && (!source || source === record.source) && await this.online(record)) {
+        await this.remember(directory);
+        return { url: record.url, id: record.id };
+      }
+      source ||= await readSiteSource(directory);
+      if (!source && !content) {
+        fail(400, 'Provide the EDS preview/live URL to import this project’s pages.');
+      }
+    }
+    const result = await this.launch(
+      { directory, source, create },
+      async () => this.remember(await fs.realpath(directory), { source, url: null }),
+      (child) => this.trackChild(child),
+    );
+    if (this.closed) {
+      result.child?.kill('SIGTERM');
+      fail(503, 'Studio stopped while the site was starting. Project files have been kept.');
+    }
+    const url = localUrl(result.url);
+    if (!url) {
+      result.child?.kill('SIGTERM');
+      fail(502, 'The new Studio did not return a local workspace URL.');
+    }
+    if (result.child) {
+      this.trackChild(result.child);
+    }
+    const canonical = await fs.realpath(directory);
+    const record = await this.remember(canonical, { source, url });
+    if (!await this.online(record)) {
+      fail(502, 'The site started but did not answer its readiness check. Retry Open site.');
+    }
+    return { url, id: record.id };
+  }
+
+  close() {
+    this.closed = true;
+    for (const child of this.children) {
+      child.kill('SIGTERM');
+    }
+    this.children.clear();
+  }
+
+  trackChild(child) {
+    if (!this.children.has(child)) {
+      this.children.add(child);
+      child.once('exit', () => this.children.delete(child));
+    }
+  }
+}

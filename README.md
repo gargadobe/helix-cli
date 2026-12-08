@@ -72,6 +72,21 @@ for connected preview; projects with local content but no origin use local mode.
 Use `--local` to force local-only rendering, `--no-open` to stay in the terminal,
 or `--open '/.aem/cli/studio?path=/products'` to open a particular page.
 
+Click the workspace name in the header to open **Local sites**. The searchable
+dashboard remembers projects opened with Studio and shows their local folders,
+EDS URLs and running state. **Add site** can open an existing EDS/Git project or
+create the pinned Adobe boilerplate in a new folder. An optional EDS preview/live
+URL imports content over HTTP when `content/` is absent; existing content is kept.
+Switching sites checks for unsaved edits before leaving the current workspace.
+
+The private site registry lives in `~/.aem/aem-studio/sites/`; new projects default
+to `~/.aem/aem-studio/projects/`. Existing projects stay where they are. Registry
+records contain paths and connection metadata, not authentication tokens.
+Dashboard-started sites use separate loopback ports and stop with the CLI that
+launched them; their files and registry entries remain available to reopen.
+Pages, Outline and Content/Code changes share compact tree rows, hierarchy guides,
+icons and selection styling. Outline sections can collapse without editing content.
+
 If the directory is not an AEM/EDS project, the command explains how to open an
 existing project or create one. To create and immediately open a new project:
 
