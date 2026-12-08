@@ -28,7 +28,7 @@
     <button id="new-block-toggle">New block</button>
     <form id="new-block-form" hidden><input id="new-block-name"><button>Create</button></form>
     <input id="block-search"><button id="block-refresh">Refresh</button>
-    <div id="block-filter"><button data-filter="all">All</button><button data-filter="project">Project</button><button data-filter="blocks-ui">Blocks UI</button></div>
+    <div id="block-filter"><button data-filter="all">All</button><button data-filter="project">Project</button><button data-filter="collection">Collection</button></div>
     <p id="insert-target"><span></span></p><p id="block-feedback"></p><ul id="block-list"></ul>
   </section>
   <section role="tabpanel" id="panel-ai" hidden>
@@ -133,6 +133,9 @@
             window.releaseAgentState = () => resolve({ ok, async json() { return body; } });
           });
         }
+      } else if (request.pathname.endsWith('/developer/library')) {
+        if (window.libraryGate) await window.libraryGate;
+        body = window.library || { blocks: [] };
       } else if (request.pathname.endsWith('/blocks')) {
         window.blockRequests.push(request.searchParams.get('source'));
         body = { blocks: request.searchParams.get('source') === 'blocks-ui' ? window.blocksUI : window.blocks, collectionError: null };

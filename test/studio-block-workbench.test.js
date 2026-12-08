@@ -118,6 +118,11 @@ describe('Studio project block workbench', () => {
     assert.match(await workbench.render({
       name: 'cards', page: '/', index: 1, variant: 'cards dark wide',
     }), /class="cards dark wide"/);
+    const defaultStyle = await workbench.render({
+      name: 'cards', page: '/', index: 1, variant: '', variantMode: 'replace',
+    });
+    assert.match(defaultStyle, /class="cards"/);
+    assert.doesNotMatch(defaultStyle, /class="cards compact"/);
     assert.match(await workbench.render({ name: 'studio-proof' }), /Edit studio-proof content here/);
     assert.match(await workbench.render({ name: 'studio-proof', page: '' }), /Edit studio-proof content here/);
   });

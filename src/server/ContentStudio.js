@@ -128,8 +128,7 @@ const SHELL = `<!doctype html>
 <div class="segmented" role="group" aria-label="Show blocks" id="block-filter">
 <button type="button" data-filter="all" aria-pressed="true">All</button>
 <button type="button" data-filter="project" aria-pressed="false">Project</button>
-<button type="button" data-filter="collection" aria-pressed="false">Collection</button>
-<button type="button" data-filter="blocks-ui" aria-pressed="false">Blocks UI</button></div>
+<button type="button" data-filter="collection" aria-pressed="false">Collection</button></div>
 <p id="insert-target" class="hint target"><span data-icon="pin" aria-hidden="true"></span><span></span></p>
 <p id="block-feedback" class="hint" role="status" aria-live="polite"></p>
 <ul id="block-list" class="cards"></ul></section>

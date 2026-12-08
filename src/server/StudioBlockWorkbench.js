@@ -282,8 +282,8 @@ export default class StudioBlockWorkbench {
     const html = sample?.html || starter;
     const tree = unified().use(rehypeParse, { fragment: true }).parse(html);
     const node = select(`div.${selected.name}`, tree);
-    if (selected.variant) {
-      node.properties.className = [selected.name, ...selected.variant.split(' ')];
+    if (selected.variant || body.variantMode === 'replace') {
+      node.properties.className = [selected.name, ...selected.variant.split(' ').filter(Boolean)];
     }
     return {
       ...selected,
@@ -297,7 +297,8 @@ export default class StudioBlockWorkbench {
   /**
    * GET /developer/playground: a complete HTML string, never the Studio shell.
    * Omit page (or use '') for automatic selection/starter. Empty variant preserves
-   * authored classes; a nonempty variant replaces only the variant classes.
+   * authored classes unless variantMode is 'replace' (explicit Default style).
+   * A nonempty variant replaces only the variant classes.
    */
   async render(body) {
     const sample = await this.resolve(body);

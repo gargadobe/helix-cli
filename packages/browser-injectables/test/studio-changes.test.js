@@ -151,6 +151,9 @@ describe('Studio Changes panel', () => {
     await open();
     panel.querySelector('#changes-tab-code').click();
     const disabled = panel.querySelector('#changes-code .changes-editor > summary');
+    assert.equal(disabled.textContent.trim(), '');
+    assert.equal(disabled.querySelectorAll('svg').length, 2);
+    assert.include(disabled.getAttribute('aria-label'), 'local editor');
     assert.equal(disabled.getAttribute('aria-disabled'), 'true');
     disabled.click();
     assert.isFalse(disabled.parentElement.open);
@@ -159,6 +162,9 @@ describe('Studio Changes panel', () => {
     panel.querySelector('[data-change-path="scripts/app.js"]').click();
     await waitFor(() => panel.querySelector('#changes-diff h3'));
     assert.isTrue(panel.querySelector('#changes-diff').open);
+    assert.isFalse(panel.querySelector('#changes-diff').matches(':modal'));
+    assert.exists(panel.querySelector('.comparison-columns #changes-diff'));
+    assert.equal(panel.querySelectorAll('.code-versions > section').length, 2);
     assert.equal(mutations.length, 0);
     const dropdown = panel.querySelector('#changes-diff .changes-editor');
     assert.equal(dropdown.querySelector('summary').getAttribute('aria-disabled'), 'false');
@@ -212,6 +218,28 @@ describe('Studio Changes panel', () => {
     assert.isNotNull(panel.querySelector('#changes-diff pre'));
     assert.isFalse(panel.querySelector('[data-publish="code"]').disabled);
     assert.isFalse(panel.querySelector('[data-publish="content"]').disabled);
+  });
+
+  it('keeps added, deleted and modified code in split source panes and supports Escape', async () => {
+    await open();
+    panel.querySelector('#changes-tab-code').click();
+    const host = panel;
+    for (const [before, after] of [['', 'Added source'], ['Deleted source', ''], ['Old source', 'New source']]) {
+      diffResult = {
+        path: 'scripts/app.js', baseline: 'Last local commit', before, after,
+      };
+      panel.querySelector('[data-change-path="scripts/app.js"]').click();
+      // eslint-disable-next-line no-await-in-loop
+      await waitFor(() => host.querySelector('.code-versions pre')?.textContent === (before || '(File not present)'));
+      const versions = panel.querySelectorAll('.code-versions pre');
+      assert.equal(versions[1].textContent, after || '(File not present)');
+      assert.isFalse(panel.querySelector('#changes-diff').matches(':modal'));
+    }
+    panel.querySelector('.code-versions pre').dispatchEvent(new window.KeyboardEvent('keydown', {
+      key: 'Escape', bubbles: true, cancelable: true,
+    }));
+    await waitFor(() => panel.querySelector('#changes-diff')?.hidden !== false);
+    assert.include(panel.querySelector('.content-comparison').textContent, 'Select a code file');
   });
 
   it('uses a dedicated Changes workspace and restores the mounted authoring pane on exit', async () => {

@@ -355,33 +355,53 @@ describe('Local content Studio browser', () => {
     assert.isTrue(doc.querySelector('#save').disabled);
   });
 
-  it('loads Blocks UI explicitly and installs and inserts its own sample source', async () => {
+  it('removes the extra library catalog while retaining previously installed project blocks', async () => {
+    assert.isNull(doc.querySelector('[data-filter="blocks-ui"]'));
     assert.notInclude(frame.contentWindow.blockRequests, 'blocks-ui');
-    frame.contentWindow.blocksUI = [{
+    frame.contentWindow.blocks.push({
       name: 'accordion',
       title: 'Accordion',
-      description: 'Blocks UI accordion',
-      inProject: false,
+      description: 'Existing accordion',
+      inProject: true,
       inBlocksUI: true,
       sampleSource: 'blocks-ui',
       usage: [],
-    }];
-    doc.querySelector('[data-filter="blocks-ui"]').click();
+    });
+    doc.querySelector('#block-refresh').click();
     await waitFor(() => doc.querySelector('[data-name="accordion"]'));
-    assert.include(doc.querySelector('#block-feedback').textContent, 'license pending');
-    assert.isNull(doc.querySelector('[data-name="hero"]'));
+    assert.equal(doc.querySelector('[data-name="accordion"] .badge').textContent, 'Project');
+    assert.notInclude(doc.querySelector('#block-feedback').textContent, 'license pending');
     doc.querySelector('[data-name="accordion"] .primary').click();
     await waitFor(() => doc.querySelector('#status').textContent.includes('Accordion inserted'));
-    assert.equal(frame.contentWindow.installSource, 'blocks-ui');
+    assert.isUndefined(frame.contentWindow.installSource);
     assert.equal(frame.contentWindow.sampleSource, 'blocks-ui');
     assert.include(editor.textContent, 'Question');
-    assert.include(doc.querySelector('#status').textContent, 'Sample content from Blocks UI');
+    assert.include(doc.querySelector('#status').textContent, 'Sample content from this project');
     doc.querySelector('#save').click();
     await waitFor(() => doc.querySelector('#status').textContent.startsWith('Saved locally'));
     assert.match(frame.contentWindow.model.html, /<th[^>]*>Accordion<\/th>/);
     doc.querySelector('[data-filter="project"]').click();
     await waitFor(() => doc.querySelector('[data-name="hero"]'));
     assert.exists(doc.querySelector('[data-name="accordion"]'));
+  });
+
+  it('shows descriptions only through the info control and uses an icon-only insert action', async () => {
+    await waitFor(() => doc.querySelector('[data-name="hero"]'));
+    const card = doc.querySelector('[data-name="hero"]');
+    const info = card.querySelector('.block-info');
+    assert.isFalse(info.open);
+    assert.equal(card.querySelectorAll(':scope > p').length, 0);
+    const summary = info.querySelector('summary');
+    assert.equal(summary.getAttribute('aria-label'), 'About Hero');
+    summary.click();
+    assert.isTrue(info.open);
+    assert.equal(info.querySelector('p').textContent, 'Opening content');
+    summary.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.isFalse(info.open);
+    const insert = card.querySelector('.primary');
+    assert.equal(insert.getAttribute('aria-label'), 'Insert Hero');
+    assert.equal(insert.textContent.trim(), '');
+    assert.exists(insert.querySelector('svg'));
   });
 
   it('previews a block in a dialog without navigating or changing an unsaved document', async () => {
@@ -411,6 +431,98 @@ describe('Local content Studio browser', () => {
     assert.isUndefined(frame.contentWindow.installSource);
   });
 
+  it('previews saved styles and applies only ready classes with Undo preserving the draft', async () => {
+    edit('Keep this draft');
+    doc.querySelector('#outline .block > .select').click();
+    frame.contentWindow.library = {
+      blocks: [{
+        name: 'hero',
+        samples: [{
+          page: '/',
+          index: 0,
+          variants: ['dark'],
+          html: '<div class="hero dark"><div><div>Saved sample</div></div></div>',
+        }],
+      }],
+    };
+    doc.querySelector('[aria-label="Try styles for Hero"]').click();
+    const dialog = doc.querySelector('.block-variants');
+    await waitFor(() => dialog.querySelector('iframe'));
+    const use = dialog.querySelector('.variant-use');
+    const input = dialog.querySelector('input');
+    const ready = (view) => frame.contentWindow.dispatchEvent(new MessageEvent('message', {
+      origin: frame.contentWindow.location.origin,
+      source: view.contentWindow,
+      data: {
+        type: 'aem-studio-playground',
+        requestId: new URL(view.src).searchParams.get('requestId'),
+        status: 'ready',
+      },
+    }));
+    assert.equal(use.textContent, 'Apply this version');
+    assert.isTrue(use.disabled);
+    const original = dialog.querySelector('iframe');
+    assert.equal(new URL(original.src).searchParams.get('variantMode'), 'replace');
+    const choices = dialog.querySelector('select');
+    choices.value = 'dark';
+    choices.dispatchEvent(new Event('change'));
+    const dark = dialog.querySelector('iframe');
+    ready(original);
+    assert.isTrue(use.disabled);
+    ready(dark);
+    assert.isFalse(use.disabled);
+    input.value = 'compact';
+    input.dispatchEvent(new Event('input'));
+    ready(dark);
+    assert.isTrue(use.disabled);
+    dialog.querySelector('[type="submit"]').click();
+    ready(dialog.querySelector('iframe'));
+    use.click();
+    await waitFor(() => !dialog.open);
+    assert.deepEqual(blockInfo(editor.querySelector('table')).variants, ['compact']);
+    assert.equal(editor.querySelector('p').textContent, 'Keep this draft');
+    doc.querySelector('#undo').click();
+    assert.deepEqual(blockInfo(editor.querySelector('table')).variants, []);
+    assert.equal(editor.querySelector('p').textContent, 'Keep this draft');
+    assert.isFalse(doc.querySelector('#save').disabled);
+  });
+
+  it('inserts the exact saved style sample rather than cloning different on-page content', async () => {
+    frame.contentWindow.library = {
+      blocks: [{
+        name: 'hero',
+        samples: [{
+          page: '/',
+          index: 0,
+          variants: [],
+          html: '<div class="hero"><div><div><p>Exact preview sample</p></div></div></div>',
+        }],
+      }],
+    };
+    doc.querySelector('[aria-label="Try styles for Hero"]').click();
+    const dialog = doc.querySelector('.block-variants');
+    await waitFor(() => dialog.querySelector('iframe'));
+    const view = dialog.querySelector('iframe');
+    frame.contentWindow.dispatchEvent(new MessageEvent('message', {
+      origin: frame.contentWindow.location.origin,
+      source: view.contentWindow,
+      data: {
+        type: 'aem-studio-playground',
+        requestId: new URL(view.src).searchParams.get('requestId'),
+        status: 'ready',
+      },
+    }));
+    assert.equal(dialog.querySelector('.variant-use').textContent, 'Insert this version');
+    dialog.querySelector('.variant-use').click();
+    await waitFor(() => !dialog.open);
+    assert.equal(editor.querySelectorAll('table').length, 2);
+    assert.include(editor.querySelectorAll('table')[1].textContent, 'Exact preview sample');
+    assert.include(editor.querySelectorAll('table')[0].textContent, 'Original');
+    doc.querySelector('#undo').click();
+    assert.equal(editor.querySelectorAll('table').length, 1);
+    assert.isTrue(doc.querySelector('#save').disabled);
+  });
+
   it('switches block preview width and reloads failed examples without reusing a stale frame', async () => {
     frame.contentWindow.blocks[0].exampleUrl = new URL('./studio-preview.html', import.meta.url).href;
     doc.querySelector('#block-refresh').click();
@@ -435,16 +547,16 @@ describe('Local content Studio browser', () => {
   });
 
   it('blocks conflicting library actions instead of reusing a different same-name project block', async () => {
-    frame.contentWindow.blocksUI = [{
+    frame.contentWindow.blocks = [{
       name: 'hero',
       title: 'Hero',
-      description: 'Blocks UI hero',
+      description: 'Collection hero',
       inProject: false,
-      inBlocksUI: true,
+      inCollection: true,
       usage: [],
       conflict: 'The project already has hero. Existing blocks are never overwritten.',
     }];
-    doc.querySelector('[data-filter="blocks-ui"]').click();
+    doc.querySelector('#block-refresh').click();
     await waitFor(() => doc.querySelector('[data-name="hero"] .hint'));
     const card = doc.querySelector('[data-name="hero"]');
     assert.isTrue(card.querySelector('.primary').disabled);

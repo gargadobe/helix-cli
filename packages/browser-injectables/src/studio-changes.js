@@ -202,7 +202,8 @@ export function initChanges(studio) {
     dropdown.className = 'changes-editor';
     dropdown.dataset.codeEditor = '';
     const summary = document.createElement('summary');
-    summary.append(icon('code'), document.createTextNode('Open in editor'), icon('chevron-right'));
+    summary.className = 'icon-button';
+    summary.append(icon('code'), icon('chevron-right'));
     summary.setAttribute('aria-label', file ? `Open ${file} in a local editor` : 'Open selected code file in a local editor');
     summary.setAttribute('aria-disabled', String(unavailable));
     summary.title = `Open ${file} in an installed local application`;
@@ -507,7 +508,6 @@ export function initChanges(studio) {
       await comparison.show(file);
       return;
     }
-    comparison?.empty('Select a code file to review its saved changes.');
     const current = diffGeneration;
     const close = document.createElement('button');
     close.type = 'button';
@@ -517,10 +517,19 @@ export function initChanges(studio) {
       diff.close();
     });
     const editors = editorDropdown(file);
-    diff.replaceChildren(close, editors, hint('Loading saved-file comparison…'));
+    const controls = document.createElement('div');
+    controls.className = 'code-review-actions';
+    controls.append(close, editors);
+    diff.replaceChildren(controls, hint('Loading saved-file comparison…'));
     diff.hidden = false;
+    diff.classList.toggle('code-review', !!comparison);
+    comparison?.showCode(file, diff);
     if (!diff.open) {
-      diff.showModal();
+      if (comparison) {
+        diff.show();
+      } else {
+        diff.showModal();
+      }
     }
     try {
       const result = await studio.request(`${studio.route}/changes/diff?target=${target}&path=${encodeURIComponent(file)}`);
@@ -528,12 +537,16 @@ export function initChanges(studio) {
         return;
       }
       const title = document.createElement('h3');
+      title.className = 'sr-only';
       title.textContent = result.path;
-      diff.replaceChildren(title, close, editors);
+      diff.replaceChildren(title, controls);
       if (result.binary) {
         diff.append(hint('Binary file or large comparison. Review this file in your editor.'));
       } else {
+        const versions = document.createElement('div');
+        versions.className = 'code-versions';
         for (const [label, text] of [[result.baseline, result.before], ['Saved local file', result.after]]) {
+          const version = document.createElement('section');
           const heading = document.createElement('h4');
           heading.textContent = label;
           const pre = document.createElement('pre');
@@ -541,12 +554,14 @@ export function initChanges(studio) {
           pre.setAttribute('role', 'region');
           pre.setAttribute('aria-label', label);
           pre.textContent = text || '(File not present)';
-          diff.append(heading, pre);
+          version.append(heading, pre);
+          versions.append(version);
         }
+        diff.append(versions);
       }
     } catch (error) {
       if (current === diffGeneration) {
-        diff.replaceChildren(close, editors, hint(error.message));
+        diff.replaceChildren(controls, hint(error.message));
       }
     }
   };
@@ -799,7 +814,15 @@ export function initChanges(studio) {
         markCurrent('content', selected);
         comparison?.show(selected, revealSelection);
       }
-      if (!comparison?.file && document.querySelector('.workspace')?.classList.contains('reviewing-changes')) {
+      if (comparison?.codeFile && !state.code.files
+        .some((file) => file.path === comparison.codeFile)) {
+        if (diff.open) {
+          diff.close();
+        }
+        comparison.empty();
+      }
+      if (!comparison?.file && !comparison?.codeFile
+        && document.querySelector('.workspace')?.classList.contains('reviewing-changes')) {
         comparison?.empty(state[activeTab].files.length
           ? 'Select a changed file to review its differences.' : 'No saved changes in this tab.');
       }
@@ -822,9 +845,21 @@ export function initChanges(studio) {
       refresh();
     }
   };
+  diff.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !event.defaultPrevented && diff.open) {
+      event.preventDefault();
+      diff.close();
+    }
+  });
   diff.addEventListener('close', () => {
+    if (diff.open) {
+      return;
+    }
     diffGeneration += 1;
     diff.hidden = true;
+    if (comparison?.codeFile) {
+      comparison.empty('Select a code file to review its saved changes.');
+    }
   });
   refreshButton.addEventListener('click', refresh);
   window.addEventListener('message', (event) => {
@@ -838,7 +873,7 @@ export function initChanges(studio) {
   studio.on('tab', (name) => {
     document.querySelector('.workspace')?.classList.toggle('reviewing-changes', name === 'changes');
     if (name === 'changes') {
-      if (!comparison?.file) {
+      if (!comparison?.file && !comparison?.codeFile) {
         comparison?.empty('Loading saved changes…');
       }
       revealSelection = true;

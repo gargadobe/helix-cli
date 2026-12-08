@@ -238,6 +238,7 @@ export function createContentComparison(studio, reviewFile) {
   const title = document.createElement('h2');
   title.className = 'sr-only';
   title.textContent = 'Content comparison';
+  region.setAttribute('aria-label', 'Content comparison');
   const closeButton = iconButton('close', 'Back to preview');
   const edit = document.createElement('button');
   edit.type = 'button';
@@ -329,6 +330,7 @@ export function createContentComparison(studio, reviewFile) {
   updateDraft();
   let generation = 0;
   let activeFile;
+  let codeFile;
   let opener;
   let changes = [];
   let selected = 0;
@@ -365,6 +367,8 @@ export function createContentComparison(studio, reviewFile) {
   const close = (restoreFocus = true) => {
     generation += 1;
     activeFile = null;
+    codeFile = null;
+    columns.classList.remove('code-review-container');
     restoreModel = null;
     restore.hidden = true;
     edit.hidden = true;
@@ -444,6 +448,9 @@ export function createContentComparison(studio, reviewFile) {
     return article;
   };
   const show = async (file, focus = true) => {
+    codeFile = null;
+    columns.classList.remove('code-review-container');
+    title.textContent = 'Content comparison';
     generation += 1;
     const current = generation;
     restoreModel = null;
@@ -590,11 +597,27 @@ export function createContentComparison(studio, reviewFile) {
     region.hidden = false;
     region.setAttribute('aria-busy', 'false');
     pathname.textContent = 'Saved changes';
+    title.textContent = 'Saved changes';
+    region.setAttribute('aria-label', 'Saved changes');
     toolbar.hidden = true;
     basisLabel.hidden = true;
     scope.textContent = '';
     updateDraft();
     columns.replaceChildren(status(text));
+  };
+  const showCode = (file, view) => {
+    empty();
+    codeFile = file;
+    pathname.textContent = file;
+    title.textContent = 'Code comparison';
+    region.setAttribute('aria-label', 'Code comparison');
+    pane.setAttribute('aria-label', 'Code comparison');
+    columns.classList.add('code-review-container');
+    columns.replaceChildren(view);
+    document.querySelector('.view-switch [data-view="preview"]')?.click();
+    if (window.matchMedia('(max-width: 760px)').matches) {
+      pane.scrollIntoView({ block: 'start', behavior: 'instant' });
+    }
   };
   restore.addEventListener('click', async () => {
     if (!restoreModel || restoring || studio.dirty || studio.busy) {
@@ -644,8 +667,10 @@ export function createContentComparison(studio, reviewFile) {
     show,
     close,
     empty,
+    showCode,
     updateDraft,
     get file() { return activeFile; },
+    get codeFile() { return codeFile; },
     refresh: () => activeFile && show(activeFile, false),
   };
 }

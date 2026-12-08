@@ -11,7 +11,7 @@
  */
 /* global DOMParser */
 import {
-  blockInfo, isBlock, toDiv, toTable, usesTables,
+  blockInfo, isBlock, setBlockInfo, toDiv, toTable, usesTables,
 } from './studio-model.js';
 import { icon, iconButton } from './studio-icons.js';
 import { toggleForm } from './studio-pages.js';
@@ -33,6 +33,162 @@ function pagesText(usage) {
     return 'Unused';
   }
   return `${usage.length} page${usage.length > 1 ? 's' : ''}`;
+}
+
+function createVariantPreview(studio, insert) {
+  const dialog = element('dialog', { className: 'studio-dialog block-variants' });
+  dialog.setAttribute('aria-labelledby', 'block-variants-title');
+  dialog.innerHTML = `<header class="block-preview-heading"><h2 id="block-variants-title"></h2></header>
+    <form class="variant-controls"><label>Saved style<select name="style"></select></label>
+    <label>Variant classes<input name="variants" maxlength="256" placeholder="e.g. dark compact" spellcheck="false"></label>
+    <button type="submit">Preview</button></form>
+    <p class="hint variant-help"></p><p class="hint variant-status" role="status"></p>
+    <div class="variant-stage"></div><footer><button type="button" class="primary variant-use" disabled></button></footer>`;
+  const close = iconButton('close', 'Close style preview');
+  dialog.querySelector('header').append(close);
+  document.body.append(dialog);
+  const form = dialog.querySelector('form');
+  const choices = form.elements.style;
+  const input = form.elements.variants;
+  const stage = dialog.querySelector('.variant-stage');
+  const status = dialog.querySelector('.variant-status');
+  const use = dialog.querySelector('.variant-use');
+  let block;
+  let target;
+  let editor;
+  let trigger;
+  let samples = [];
+  let sample;
+  let frame;
+  let requestId;
+  let generation = 0;
+  let timer;
+  let previewed = [];
+  const load = () => {
+    clearTimeout(timer);
+    use.disabled = true;
+    const variants = [...new Set(input.value.trim().split(/\s+/).filter(Boolean))];
+    if (variants.length > 12 || variants.some((value) => !/^[a-z][a-z0-9-]*$/.test(value))) {
+      status.textContent = 'Use up to 12 lowercase CSS class names, separated by spaces.';
+      return;
+    }
+    previewed = variants;
+    requestId = window.crypto.randomUUID();
+    const url = new URL(`${studio.route}/developer/playground`, window.location.origin);
+    Object.entries({
+      name: block.name,
+      page: sample?.page || '',
+      index: sample?.index || 0,
+      variant: variants.join(' '),
+      variantMode: 'replace',
+      requestId,
+    }).forEach(([key, value]) => url.searchParams.set(key, String(value)));
+    frame = element('iframe', { title: `${block.title} style preview`, src: url.href });
+    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+    stage.replaceChildren(frame);
+    status.textContent = 'Loading the project block…';
+    timer = setTimeout(() => {
+      status.textContent = 'The preview is taking longer to load. Check the block code, then choose Preview to retry.';
+    }, 15000);
+  };
+  window.addEventListener('message', (event) => {
+    if (!dialog.open || event.source !== frame?.contentWindow
+      || event.origin !== window.location.origin
+      || event.data?.type !== 'aem-studio-playground' || event.data.requestId !== requestId) {
+      return;
+    }
+    clearTimeout(timer);
+    use.disabled = event.data.status !== 'ready';
+    status.textContent = use.disabled ? event.data.message || 'The block could not be rendered.'
+      : 'Preview ready. This uses saved sample content; your page is unchanged.';
+  });
+  input.addEventListener('input', () => {
+    use.disabled = true;
+    requestId = null;
+    clearTimeout(timer);
+    status.textContent = 'Choose Preview to try these classes before using them.';
+  });
+  choices.addEventListener('change', () => {
+    input.value = choices.value;
+    sample = samples.find((item) => item.variants.join(' ') === choices.value) || samples[0];
+    load();
+  });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    load();
+  });
+  use.addEventListener('click', async () => {
+    if (use.disabled || studio.busy) {
+      return;
+    }
+    if (editor !== studio.editor || (target && !editor?.contains(target))) {
+      use.disabled = true;
+      status.textContent = 'The document changed. Close this preview and choose the block again.';
+      return;
+    }
+    if (target) {
+      studio.transaction(() => {
+        setBlockInfo(target, block.name, previewed);
+        return target;
+      });
+      studio.select(target);
+      studio.message(`${block.title} style applied. Save locally to update the page preview.`);
+    } else if (!await insert(block, previewed, sample?.html
+      || `<div class="${block.name}"><div><div><p>Edit ${block.name} content here.</p></div></div></div>`)) {
+      return;
+    }
+    dialog.close();
+  });
+  close.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => {
+    generation += 1;
+    clearTimeout(timer);
+    frame = null;
+    stage.replaceChildren();
+    if (trigger?.isConnected) {
+      trigger.focus({ preventScroll: true });
+    }
+  });
+  return async (selected, control) => {
+    block = selected;
+    editor = studio.editor;
+    target = isBlock(studio.selected) && blockInfo(studio.selected).name === block.name
+      ? studio.selected : null;
+    trigger = control;
+    generation += 1;
+    const current = generation;
+    samples = [];
+    sample = null;
+    choices.replaceChildren(element('option', { value: '', textContent: 'Default' }));
+    input.value = target ? blockInfo(target).variants.join(' ') : '';
+    use.textContent = target ? 'Apply this version' : 'Insert this version';
+    use.disabled = true;
+    dialog.querySelector('h2').textContent = `${block.title} styles`;
+    dialog.querySelector('.variant-help').textContent = `Uses styles defined in blocks/${block.name}/${block.name}.css. Class names do not generate new CSS.`;
+    status.textContent = 'Finding saved project styles…';
+    dialog.showModal();
+    close.focus();
+    try {
+      const library = await studio.request(`${studio.route}/developer/library`);
+      if (current !== generation || !dialog.open) {
+        return;
+      }
+      samples = library.blocks.find((item) => item.name === block.name)?.samples || [];
+      const styles = new Set(samples.map((item) => item.variants.join(' ')));
+      if (input.value) {
+        styles.add(input.value);
+      }
+      styles.delete('');
+      choices.append(...[...styles].map((value) => element('option', { value, textContent: value })));
+      choices.value = input.value;
+      sample = samples.find((item) => item.variants.join(' ') === input.value) || samples[0];
+      load();
+    } catch (error) {
+      if (current === generation && dialog.open) {
+        status.textContent = error.message;
+      }
+    }
+  };
 }
 
 function createBlockPreview() {
@@ -129,7 +285,7 @@ function createBlockPreview() {
     }
     address = url.href;
     blockTitle = block.title;
-    source = block.inBlocksUI ? 'Blocks UI' : 'Adobe collection';
+    source = block.inBlocksUI ? 'Project block' : 'Adobe collection';
     trigger = control;
     title.textContent = `${block.title} preview`;
     stage.dataset.width = 'desktop';
@@ -179,13 +335,14 @@ export function initBlockPicker(studio) {
 
   const run = async (task) => {
     if (studio.busy) {
-      return;
+      return false;
     }
     studio.setBusy(true);
     try {
-      await task();
+      return await task();
     } catch (error) {
       studio.message(error.message, true);
+      return false;
     } finally {
       studio.setBusy(false);
     }
@@ -194,13 +351,13 @@ export function initBlockPicker(studio) {
   const install = async (block) => {
     studio.message(`Installing ${block.title}…`);
     const installed = await studio.mutate(`${studio.route}/blocks/${block.name}/install`, 'POST', {
-      source: block.inBlocksUI ? 'blocks-ui' : 'collection',
+      source: 'collection',
     });
     Object.assign(block, installed, { usage: block.usage });
     studio.refreshPreview();
   };
 
-  const insert = (block) => run(async () => {
+  const insert = (block, variants, previewHtml) => run(async () => {
     const editor = studio.editor;
     if (!editor) {
       throw new Error('Open a page before inserting blocks.');
@@ -210,7 +367,9 @@ export function initBlockPicker(studio) {
       await install(block);
       installed = true;
     }
-    let node = existingBlock(editor, block.name)?.cloneNode(true);
+    let node = previewHtml
+      ? new DOMParser().parseFromString(previewHtml, 'text/html').body.firstElementChild
+      : existingBlock(editor, block.name)?.cloneNode(true);
     let note = node ? 'Copied from this page.' : '';
     if (!node) {
       const sourceName = !block.usage.length
@@ -221,7 +380,7 @@ export function initBlockPicker(studio) {
         note = 'Starter content: replace it with your own.';
       } else {
         note = sample.from ? `Copied from ${sample.from}.`
-          : `Sample content from ${sample.source === 'blocks-ui' ? 'Blocks UI' : 'the Adobe block collection'}.`;
+          : `Sample content from ${sample.source === 'blocks-ui' ? 'this project' : 'the Adobe block collection'}.`;
       }
     }
     if (!node) {
@@ -235,6 +394,9 @@ export function initBlockPicker(studio) {
       child.removeAttribute('id');
       child.removeAttribute('data-studio-selected');
     });
+    if (variants) {
+      setBlockInfo(node, block.name, variants);
+    }
     const shaped = usesTables(editor) ? toTable(node, doc) : toDiv(node, doc);
     const placed = studio.transaction(() => {
       const section = doc.createElement('div');
@@ -254,7 +416,9 @@ export function initBlockPicker(studio) {
     // eslint-disable-next-line no-use-before-define
     render();
     studio.message(`${installed ? `Installed blocks/${block.name}/. ` : ''}${block.title} inserted. ${note}`);
+    return true;
   });
+  const tryStyles = createVariantPreview(studio, insert);
 
   const remove = async (block) => {
     if (studio.busy || !(await studio.confirm({
@@ -311,9 +475,6 @@ export function initBlockPicker(studio) {
     if (block.system) {
       return element('span', { className: 'badge', textContent: 'Site-wide' });
     }
-    if (block.inBlocksUI) {
-      return element('span', { className: 'badge collection', textContent: 'Blocks UI' });
-    }
     if (block.inProject) {
       return element('span', { className: 'badge project', textContent: block.origin === 'collection' ? 'Installed' : 'Project' });
     }
@@ -324,8 +485,7 @@ export function initBlockPicker(studio) {
     const query = search.value.trim().toLowerCase();
     const visible = blocks.filter((block) => (filter === 'all'
       || (filter === 'project' && block.inProject)
-      || (filter === 'collection' && block.inCollection)
-      || (filter === 'blocks-ui' && block.inBlocksUI))
+      || (filter === 'collection' && block.inCollection))
       && `${block.name} ${block.description}`.toLowerCase().includes(query));
     list.replaceChildren(...visible.map((block) => {
       const tools = element('div', { className: 'card-tools' });
@@ -343,6 +503,10 @@ export function initBlockPicker(studio) {
         const fragment = block.name === 'header' ? '/nav' : '/footer';
         tools.append(control(textButton(`Edit ${fragment}`, 'quiet'), () => studio.open(fragment)));
       } else {
+        if (block.inProject) {
+          const styles = iconButton('wand', `Try styles for ${block.title}`);
+          tools.append(control(styles, () => tryStyles(block, styles), { edit: true }));
+        }
         if (!block.inProject) {
           tools.append(control(iconButton('download', 'Install without inserting'), () => run(async () => {
             await install(block);
@@ -350,21 +514,36 @@ export function initBlockPicker(studio) {
             render();
           }), { blocked: block.conflict }));
         }
-        const insertButton = control(textButton('Insert', 'primary small', 'add'), () => insert(block), { edit: true, blocked: block.conflict });
+        const insertButton = control(iconButton('add', `Insert ${block.title}`, { className: 'primary' }), () => insert(block), { edit: true, blocked: block.conflict });
         insertButton.dataset.tip = block.conflict || (block.inProject ? `Insert ${block.title}`
-          : `Install from ${block.inBlocksUI ? 'Blocks UI' : 'the Adobe collection'} and insert`);
+          : 'Install from the Adobe collection and insert');
         tools.append(insertButton);
       }
       const meta = element('small', { className: 'meta', textContent: pagesText(block.usage) });
       if (block.usage.length) {
         meta.title = block.usage.join('\n');
       }
+      const about = element('summary', { className: 'icon-button' }, icon('info'));
+      about.setAttribute('aria-label', `About ${block.title}`);
+      about.dataset.tip = block.description;
+      const information = element(
+        'details',
+        { className: 'block-info' },
+        about,
+        element('p', { className: 'block-description', textContent: block.description }),
+      );
+      information.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && information.open) {
+          information.open = false;
+          about.focus();
+          event.stopPropagation();
+        }
+      });
       const card = element(
         'li',
         { className: 'card' },
         blockThumbnail(block, showPreview),
-        element('div', { className: 'card-head' }, icon('block'), element('strong', { textContent: block.title }), badge(block)),
-        element('p', { textContent: block.description }),
+        element('div', { className: 'card-head' }, icon('block'), element('strong', { textContent: block.title }), badge(block), information),
         ...(block.conflict ? [element('p', { className: 'hint', textContent: block.conflict })] : []),
         element('div', { className: 'card-foot' }, meta, tools),
       );
@@ -382,16 +561,6 @@ export function initBlockPicker(studio) {
     say('Loading blocks…');
     refreshButton.disabled = true;
     try {
-      if (filter === 'blocks-ui') {
-        const result = await studio.request(`${studio.route}/blocks?source=blocks-ui`);
-        if (current !== generation) {
-          return;
-        }
-        ({ blocks, collectionError } = result);
-        render();
-        say(`${blocks.length} Blocks UI blocks · Distribution license pending approval. Header, footer and forms are not included.${collectionError ? ` ${collectionError}` : ''}`);
-        return;
-      }
       const local = await studio.request(`${studio.route}/blocks?source=project`);
       if (current !== generation) {
         return;
@@ -420,13 +589,8 @@ export function initBlockPicker(studio) {
 
   const options = [...document.querySelectorAll('#block-filter button')];
   options.forEach((option) => option.addEventListener('click', () => {
-    const changedSource = (filter === 'blocks-ui') !== (option.dataset.filter === 'blocks-ui');
     filter = option.dataset.filter;
     options.forEach((other) => other.setAttribute('aria-pressed', String(other === option)));
-    if (changedSource) {
-      blocks = [];
-      load();
-    }
     render();
   }));
   createForm.addEventListener('submit', (event) => {

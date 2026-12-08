@@ -575,7 +575,7 @@ async function load(pathname, { force = false } = {}) {
   }
 }
 
-function clear() {
+function clear({ welcome = true } = {}) {
   pagePath = null;
   revision = null;
   source = null;
@@ -590,10 +590,12 @@ function clear() {
   lastInputType = null;
   clearTimeout(changeTimer);
   documentFrame.onload = null;
-  documentFrame.srcdoc = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+  if (welcome) {
+    documentFrame.srcdoc = `<!doctype html><html lang="en"><head><meta charset="utf-8">
     <link rel="stylesheet" href="${authoringStyles}"></head><body class="authoring welcome">
     <h1>Your next page starts here.</h1><p>Open Pages to create a local page or choose an existing one.</p>
     <p>Edits stay in your project. Nothing is published automatically.</p></body></html>`;
+  }
   previewFrame.removeAttribute('src');
   pageInput.value = '/';
   const open = $('#open-preview');
@@ -817,7 +819,7 @@ try {
   initPages(studio);
   initOutline(studio);
   initBlockPicker(studio);
-  clear();
+  clear({ welcome: false });
   const session = await request(`${route}/session`);
   ({ token } = session);
   initSites(studio);
@@ -832,6 +834,7 @@ try {
     // Storage is optional.
   }
   if (!(await load(new URL(window.location).searchParams.get('path') || '/'))) {
+    clear();
     showTab('pages');
   }
   if (reopen) {
