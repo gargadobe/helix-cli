@@ -9,7 +9,7 @@
  * OF ANY KIND, either express or implied. See the License for the specific language
  * governing permissions and limitations under the License.
  */
-/* global KeyboardEvent */
+/* global KeyboardEvent, PointerEvent */
 // eslint-disable-next-line import/no-unresolved
 import { assert } from '@esm-bundle/chai';
 import {
@@ -647,6 +647,56 @@ describe('Local content Studio browser', () => {
     assert.equal(editor.children.length, 2);
     doc.querySelector('#undo').click();
     assert.equal(editor.children.length, 3);
+  });
+
+  it('deletes hovered blocks, images and sections from floating buttons only after confirmation', async () => {
+    const editorDocument = editor.ownerDocument;
+    const hover = (node) => node.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+    const table = editor.querySelector('table');
+    const itemButton = editorDocument.querySelector('.studio-delete-item');
+    const sectionButton = editorDocument.querySelector('.studio-delete-section');
+    assert.isTrue(itemButton.hidden);
+    assert.isTrue(sectionButton.hidden);
+    assert.notEqual(itemButton.parentElement, editor);
+
+    hover(table.rows[1].cells[0]);
+    assert.isFalse(itemButton.hidden);
+    assert.isFalse(sectionButton.hidden);
+    assert.equal(itemButton.getAttribute('aria-label'), 'Delete Hero');
+    assert.equal(sectionButton.getAttribute('aria-label'), 'Delete Section 1');
+    itemButton.click();
+    await answerDialog(false);
+    assert.exists(editor.querySelector('table'));
+    hover(table);
+    itemButton.click();
+    await answerDialog(true);
+    await waitFor(() => !editor.querySelector('table'));
+    assert.isTrue(itemButton.hidden);
+    doc.querySelector('#undo').click();
+    assert.exists(editor.querySelector('table'));
+
+    editor.firstElementChild.insertAdjacentHTML('beforeend', '<p><picture><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></picture></p>');
+    hover(editor.querySelector('img'));
+    assert.equal(itemButton.getAttribute('aria-label'), 'Delete Image');
+    itemButton.click();
+    await answerDialog(true);
+    await waitFor(() => !editor.querySelector('img'));
+    assert.exists(editor.querySelector('table'));
+
+    hover(editor.firstElementChild);
+    assert.isTrue(itemButton.hidden);
+    assert.isFalse(sectionButton.hidden);
+    const target = editor.firstElementChild;
+    sectionButton.click();
+    assert.include(doc.querySelector('dialog h2').textContent, 'Section 1');
+    await answerDialog(true);
+    await waitFor(() => !target.isConnected);
+    assert.isNull(editor.querySelector('table'));
+    doc.querySelector('#undo').click();
+    assert.exists(editor.querySelector('table'));
+    doc.querySelector('#save').click();
+    await waitFor(() => doc.querySelector('#save').disabled);
+    assert.notInclude(frame.contentWindow.model.html, 'studio-delete');
   });
 
   it('keeps table and div block rows, columns, variants and section metadata compatible', () => {

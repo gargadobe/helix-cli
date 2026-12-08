@@ -63,7 +63,169 @@ export function duplicate(node) {
   return copy;
 }
 
+// Floating delete controls for the hovered section and the content item inside it. They are
+// attached to the editor's <html> element, outside the editable <body>, so they are never saved
+// or captured by Undo.
+function describe(node) {
+  const name = label(node);
+  if (isSection(node)) {
+    return {
+      name,
+      title: `Delete ${name}?`,
+      description: `This removes ${name} and everything in it, including its blocks, images and text. You can restore it with Undo until you save.`,
+      confirmLabel: 'Delete section',
+    };
+  }
+  if (isBlock(node)) {
+    return {
+      name,
+      title: `Delete ${name}?`,
+      description: `This removes the ${name} block and all of its content from the page. You can restore it with Undo until you save.`,
+      confirmLabel: 'Delete block',
+    };
+  }
+  const image = !node.textContent.trim() && node.querySelector('img, picture, video');
+  const kind = image ? 'image' : 'content';
+  return {
+    name: image ? 'Image' : `"${name}"`,
+    title: image ? 'Delete this image?' : 'Delete this content?',
+    description: image
+      ? 'This removes the image from the page. You can restore it with Undo until you save.'
+      : `This removes "${name}" from the page. You can restore it with Undo until you save.`,
+    confirmLabel: `Delete ${kind}`,
+  };
+}
+
+// Returns the top-level content item (block, image, heading, paragraph…) and the section
+// that contain a node.
+export function hoverTargets(node, editor) {
+  let current = node?.nodeType === 1 ? node : node?.parentElement;
+  if (!current || current === editor || !editor.contains(current)) {
+    return { item: null, section: null };
+  }
+  while (current.parentElement !== editor && !isSection(current.parentElement)) {
+    current = current.parentElement;
+  }
+  if (isSection(current)) {
+    return { item: null, section: current };
+  }
+  const { parentElement: parent } = current;
+  return { item: current, section: isSection(parent) ? parent : null };
+}
+
+function initDeleteHover(studio) {
+  const controls = { item: null, section: null };
+  const hovered = { item: null, section: null };
+
+  const place = () => {
+    for (const kind of ['item', 'section']) {
+      const button = controls[kind];
+      const node = hovered[kind];
+      if (!button) {
+        // eslint-disable-next-line no-continue
+        continue;
+      }
+      if (!node?.isConnected || studio.busy) {
+        hovered[kind] = null;
+        button.hidden = true;
+        // eslint-disable-next-line no-continue
+        continue;
+      }
+      const view = node.ownerDocument.defaultView;
+      const bounds = node.getBoundingClientRect();
+      button.hidden = false;
+      // Sections get their button on their top edge so it never covers the item button.
+      const offset = kind === 'section' ? -button.offsetHeight / 2 : 6;
+      const inset = kind === 'section' ? 0 : 6;
+      button.style.top = `${bounds.top + view.scrollY + offset}px`;
+      button.style.left = `${bounds.right + view.scrollX - button.offsetWidth - inset}px`;
+    }
+  };
+
+  const hide = () => {
+    hovered.item = null;
+    hovered.section = null;
+    place();
+  };
+
+  const remove = async (kind) => {
+    const node = hovered[kind];
+    if (!node?.isConnected || studio.busy) {
+      return;
+    }
+    const { name, ...options } = describe(node);
+    hide();
+    const confirmed = await studio.confirm({ ...options, danger: true });
+    if (!confirmed || studio.busy || !node.isConnected) {
+      return;
+    }
+    if (studio.transaction(() => node.remove()) !== false) {
+      studio.select(null);
+      studio.message(`Deleted ${name}. Use Undo to restore it.`);
+    }
+  };
+
+  const create = (doc, kind) => {
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.className = `studio-delete studio-delete-${kind}`;
+    button.tabIndex = -1;
+    button.hidden = true;
+    button.append(doc.importNode(icon('delete'), true));
+    if (kind === 'section') {
+      button.append('Section');
+    }
+    // Keep the caret where it is; the outline offers keyboard access to the same actions.
+    button.addEventListener('mousedown', (event) => event.preventDefault());
+    button.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      remove(kind);
+    });
+    doc.documentElement.append(button);
+    return button;
+  };
+
+  const attach = () => {
+    const editor = studio.editor;
+    hovered.item = null;
+    hovered.section = null;
+    controls.item = null;
+    controls.section = null;
+    if (!editor) {
+      return;
+    }
+    const doc = editor.ownerDocument;
+    controls.item = create(doc, 'item');
+    controls.section = create(doc, 'section');
+
+    doc.addEventListener('pointermove', (event) => {
+      if (controls.item.contains(event.target) || controls.section.contains(event.target)) {
+        return;
+      }
+      const targets = hoverTargets(event.target, editor);
+      for (const kind of ['item', 'section']) {
+        const node = targets[kind];
+        if (node && node !== hovered[kind]) {
+          const text = `Delete ${describe(node).name}`;
+          controls[kind].setAttribute('aria-label', text);
+          controls[kind].title = text;
+        }
+        hovered[kind] = node;
+      }
+      place();
+    });
+    doc.documentElement.addEventListener('pointerleave', hide);
+    doc.defaultView.addEventListener('resize', place);
+    editor.addEventListener('input', place);
+  };
+
+  studio.on('page', attach);
+  studio.on('change', place);
+}
+
 export function initOutline(studio) {
+  initDeleteHover(studio);
   const outline = document.querySelector('#outline');
   if (!outline) {
     return;
