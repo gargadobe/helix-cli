@@ -18,6 +18,7 @@ import { initPages } from './studio-pages.js';
 import { initLayout } from './studio-layout.js';
 import { initAgentWorkspace } from './studio-agents.js';
 import { createDialog } from './studio-dialog.js';
+import { initChanges } from './studio-changes.js';
 
 const route = '/.aem/cli/studio';
 const $ = (selector) => document.querySelector(selector);
@@ -439,6 +440,7 @@ function showTab(name) {
     $(`#${tab.getAttribute('aria-controls')}`).hidden = !active;
   }
   $('#open-ai')?.setAttribute('aria-expanded', String(name === 'ai'));
+  emit('tab', name);
   if (name === 'ai') {
     emit('agent-open');
     document.dispatchEvent(new CustomEvent('aem-studio:agent-open', {
@@ -600,6 +602,7 @@ const studio = {
 
 try {
   initChrome();
+  initChanges(studio);
   initAgentWorkspace(studio);
   initPages(studio);
   initOutline(studio);

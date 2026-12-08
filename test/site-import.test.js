@@ -22,6 +22,8 @@ import { UnsecuredJWT } from 'jose';
 import importSiteContent, { readSiteSource, askSiteSource } from '../src/content/site-import.js';
 import { resetContext } from '../src/fetch-utils.js';
 import { getSiteTokenFromFile, saveSiteTokenToFile } from '../src/config/config-utils.js';
+import CloneCommand from '../src/content/clone.cmd.js';
+import { DaClient } from '../src/content/da-api.js';
 import { createTestRoot } from './utils.js';
 
 const xml = (paths) => `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${paths.map((value) => `<url><loc>${value}</loc></url>`).join('')}</urlset>`;
@@ -230,6 +232,30 @@ describe('Existing EDS sitemap content import', () => {
     assert.equal(requests.filter((request) => request.path === '/sitemap.xml').length, discoveryCount);
     assert.equal(await read('index.html'), edited);
     assert.equal(command.project.proxyUrl, source);
+  });
+
+  it('uses only sitemap HTTP requests for Studio imports, without DA clone, login, or a nested content repository', async () => {
+    const clone = sinon.stub(CloneCommand.prototype, 'run').rejects(Error('DA clone must not run'));
+    const daList = sinon.stub(DaClient.prototype, 'listAll').rejects(Error('DA listing must not run'));
+    const daSource = sinon.stub(DaClient.prototype, 'getSource').rejects(Error('DA reads must not run'));
+    await (await studio()).withUrl(source).run();
+    assert.match(await read('index.html'), /Editable card/);
+    sinon.assert.notCalled(clone);
+    sinon.assert.notCalled(daList);
+    sinon.assert.notCalled(daSource);
+    for (const name of ['.git', '.da-config.json']) {
+      // eslint-disable-next-line no-await-in-loop
+      await assert.rejects(fs.promises.stat(file(name)), { code: 'ENOENT' });
+    }
+    await assert.rejects(fs.promises.stat(path.join(root, '.hlx/.da-token.json')), { code: 'ENOENT' });
+    assert(requests.length > 1);
+    assert(requests.every((request) => request.path === '/sitemap.xml'
+      || request.path.endsWith('.plain.html')));
+    assert(requests.every((request) => !request.authorization));
+    const endpoint = `http://127.0.0.1:${command.project.server.port}/.aem/cli/studio/changes`;
+    const { content: state } = await (await fetch(endpoint)).json();
+    assert.equal(state.canPublish, false);
+    assert.doesNotMatch(state.reason, /aem content clone/);
   });
 
   it('asks for a source when the repository has no origin and no local content', async () => {

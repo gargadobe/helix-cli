@@ -204,7 +204,7 @@ export class DaClient {
   }
 
   /**
-   * Uploads a file via PUT.
+   * Uploads a file using the DA Source API's multipart file contract.
    * @param {string} org
    * @param {string} site
    * @param {string} daPath
@@ -214,16 +214,18 @@ export class DaClient {
    */
   async putSource(org, site, daPath, buffer, contentType) {
     const url = `${this.daAdmin}/source/${org}/${site}${daPath}`;
+    const body = new FormData();
+    body.append('data', new Blob([buffer], { type: contentType }), daPath.split('/').pop());
     const res = await this.fetch(url, {
-      method: 'PUT',
-      headers: { ...this.authHeader, 'Content-Type': contentType },
-      body: buffer,
+      method: 'POST',
+      headers: this.authHeader,
+      body,
     });
     if (res.status === 401) {
       throw new Error('Unauthorized: invalid or missing token');
     }
     if (!res.ok) {
-      throw new Error(`PUT failed for ${daPath}: ${res.status} ${res.statusText}`);
+      throw new Error(`Upload failed for ${daPath}: ${res.status} ${res.statusText}`);
     }
     return res.json();
   }

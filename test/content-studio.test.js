@@ -18,6 +18,7 @@ import { HelixServer } from '../src/server/HelixServer.js';
 import ContentStudio from '../src/server/ContentStudio.js';
 import StudioAgentBridge from '../src/server/StudioAgentBridge.js';
 import StudioBlocks from '../src/server/StudioBlocks.js';
+import StudioChanges from '../src/server/StudioChanges.js';
 import { createTestRoot } from './utils.js';
 
 describe('Local content Studio', () => {
@@ -126,6 +127,7 @@ describe('Local content Studio', () => {
     const unauthenticated = await fetch(`${base}/agent/connect`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"agent":"copilot"}',
     });
+
     assert.equal(unauthenticated.status, 401);
     assert.equal(connect.called, false);
     await session();
@@ -140,6 +142,39 @@ describe('Local content Studio', () => {
     assert.deepEqual(approve.firstCall.args, ['tool', null]);
     assert.equal((await mutate('/agent/state', 'POST', { after: 0 })).status, 200);
     assert.equal((await mutate('/agent/disconnect', 'POST', {})).status, 200);
+  });
+
+  it('keeps changes inspection read-only and protects publishing with the local session and origin', async () => {
+    const status = sinon.stub(StudioChanges.prototype, 'status').resolves({ code: {}, content: {} });
+    const publish = sinon.stub(StudioChanges.prototype, 'publish').resolves({ message: 'Published' });
+    const connect = sinon.stub(StudioChanges.prototype, 'connectContent').resolves({});
+    const review = sinon.stub(StudioChanges.prototype, 'reviewContent').resolves({});
+    await start();
+    assert.equal((await fetch(`${base}/changes`)).status, 200);
+    sinon.assert.calledOnce(status);
+    sinon.assert.notCalled(publish);
+    const body = JSON.stringify({ revision: 'reviewed', message: 'Update' });
+    for (const resource of ['publish/code', 'content/connect', 'content/review']) {
+      // eslint-disable-next-line no-await-in-loop
+      assert.equal((await fetch(`${base}/changes/${resource}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body,
+      })).status, 401);
+    }
+    sinon.assert.notCalled(connect);
+    sinon.assert.notCalled(review);
+    await session();
+    assert.equal((await fetch(`${base}/changes/publish/content`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-aem-studio-token': token,
+        origin: 'https://other.example',
+      },
+      body,
+    })).status, 403);
+    sinon.assert.notCalled(publish);
+    assert.equal((await mutate('/changes/publish/content', 'POST', { revision: 'reviewed' })).status, 200);
+    assert.deepEqual(publish.firstCall.args, ['content', { revision: 'reviewed' }]);
   });
 
   it('serves the opt-in shell and packaged assets, with a sandboxed authoring frame', async () => {

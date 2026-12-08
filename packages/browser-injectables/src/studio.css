@@ -231,10 +231,44 @@ a.icon-button { text-decoration: none; }
 .select[aria-current] { background: var(--accent-subtle); color: var(--gray-900); }
 .select[aria-current] svg.icon { color: var(--accent); }
 .list small { font-family: var(--font-code); font-size: 11px; }
-.list li:has(.row-action) .select { padding-right: 40px; }
+.list li:has(> .row-action) > .select { padding-right: 40px; }
 .row-action { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); width: 28px; height: 28px; }
 .row-action:hover:not(:disabled) { color: var(--negative); }
 
+/* Component: Pages explorer. Preserves the workbench tokens and compact rhythm. */
+.page-tree [role="group"] { list-style: none; margin: 0 0 0 var(--space-sm); padding: 0 0 0 var(--space-xs); border-left: 1px solid var(--gray-200); }
+.page-tree [role="group"][hidden] { display: none; }
+.page-tree [role="treeitem"] { min-width: 0; border-radius: var(--radius); }
+.page-tree .page-tree-row { position: relative; min-height: 32px; gap: 6px; padding: var(--space-xs) var(--space-sm); cursor: pointer; font-size: 13px; }
+.page-tree-row:hover { background: var(--gray-100); }
+.page-tree-row:active { background: var(--gray-200); }
+.page-tree [role="treeitem"]:focus-visible { outline: none; }
+.page-tree [role="treeitem"]:focus-visible > .page-tree-row { outline: 2px solid var(--accent); outline-offset: -2px; }
+.page-tree .page-tree-chevron { flex: none; width: 12px; height: 12px; }
+.page-tree [aria-expanded="true"] > .page-tree-row > .page-tree-chevron { transform: rotate(90deg); }
+.page-tree .page-tree-count { flex: none; margin-left: auto; padding-left: var(--space-xs); }
+.page-tree .page-tree-row[aria-current] { padding-right: 40px; background: var(--accent-subtle); }
+.page-tree .page-tree-row[aria-current] > .icon:not(.page-tree-chevron) { color: var(--accent); }
+.page-tree .row-action { opacity: 0; }
+.page-tree-row:hover .row-action, .page-tree [role="treeitem"]:focus-within > .page-tree-row .row-action { opacity: 1; }
+.page-tree[aria-busy="true"] { cursor: progress; }
+
+/* Component: Changes review. Uses the existing state, focus and surface tokens. */
+.change-group { display: flex; flex-direction: column; gap: var(--space-md); padding-block: var(--space-lg); border-bottom: 1px solid var(--gray-200); }
+.change-group h3, .changes-diff h3 { margin: 0; font-size: 14px; overflow-wrap: anywhere; min-width: 0; }
+.change-group .hint { overflow-wrap: anywhere; }
+.change-group > button { align-self: flex-start; max-width: 100%; padding-inline: var(--space-sm); }
+.change-files { list-style: none; padding: 0; margin: 0; }
+.change-files li { display: flex; align-items: center; gap: var(--space-xs); min-width: 0; }
+.change-files input[type="checkbox"] { flex: 0 0 auto; width: 18px; height: 18px; }
+.change-files button { width: 100%; min-width: 0; height: auto; min-height: var(--control); padding: var(--space-xs); justify-content: flex-start; text-align: left; }
+.change-files button > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px var(--font-code); }
+.changes-message { display: flex; flex-direction: column; gap: var(--space-sm); font-size: 12px; }
+.changes-message input, .changes-message textarea { width: 100%; }
+.changes-diff.studio-dialog { width: min(1000px, calc(100% - 32px)); max-height: calc(100dvh - 32px); }
+.changes-diff[hidden] { display: none; }
+.changes-diff h4 { margin: var(--space-lg) 0 var(--space-sm); font-size: 12px; }
+.changes-diff pre { max-height: 32dvh; padding: var(--space-md); overflow: auto; white-space: pre; background: var(--gray-50); font: 12px/1.6 var(--font-code); }
 /* Outline and inspector */
 .outline .section > .select { font-weight: 700; }
 .outline ol { margin-left: 15px; padding-left: 8px; border-left: 1px solid var(--gray-200); }
@@ -354,6 +388,9 @@ iframe { width: 100%; height: 100%; border: 0; background: var(--gray-25); }
   .studio { --control: 44px; }
   .studio button, .studio .icon-button, .studio input:not([type="checkbox"]), .studio select { min-height: 44px; }
   .studio .icon-button { min-width: 44px; }
+  .page-tree .page-tree-row { min-height: 44px; }
+  .page-tree .page-tree-row[aria-current] { padding-right: 52px; }
+  .page-tree .row-action { opacity: 1; }
   .outline .actions { position: static; opacity: 1; pointer-events: auto; width: fit-content; box-shadow: none; }
 }
 

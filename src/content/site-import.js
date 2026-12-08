@@ -263,7 +263,7 @@ export default async function importSiteContent({
     throw Error('Too many site redirects.');
   };
 
-  log.info(`Discovering pages from ${origin}sitemap.xml`);
+  log.info(`Importing local HTML over HTTP from ${origin}sitemap.xml`);
   const pending = [new URL('sitemap.xml', origin).href];
   const visited = new Set();
   const pages = new Map();

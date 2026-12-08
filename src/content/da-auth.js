@@ -279,9 +279,11 @@ export function startDaLoginRedirect(finalRedirectUrl) {
  * @param {object} log
  * @param {string} [override] token supplied via CLI --token flag
  * @param {string} projectDir project root directory (token stored in .hlx/ here)
+ * @param {object} [options] authentication behavior
+ * @param {boolean} [options.interactive=true] allow browser sign-in when no token is valid
  * @returns {Promise<string>} valid access token
  */
-export async function getValidToken(log, override, projectDir) {
+export async function getValidToken(log, override, projectDir, { interactive = true } = {}) {
   if (override) {
     return override;
   }
@@ -291,6 +293,10 @@ export async function getValidToken(log, override, projectDir) {
 
   if (stored?.access_token && !isTokenExpired(stored)) {
     return stored.access_token;
+  }
+
+  if (!interactive) {
+    throw Object.assign(new Error('DA API credentials are missing or expired. Configure AEM_DA_TOKEN on the Studio server or provide a valid cached DA token. Studio will not open a browser to authenticate.'), { status: 401 });
   }
 
   if (stored?.access_token) {

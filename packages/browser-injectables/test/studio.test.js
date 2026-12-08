@@ -50,6 +50,24 @@ describe('Local content Studio browser', () => {
     await closed;
   }
 
+  async function showPageTree() {
+    frame.contentWindow.pages = [
+      { path: '/communities/details', title: 'Community details' },
+      { path: '/communities/', title: '/communities/' },
+      { path: '/communities', title: 'Community landing' },
+      { path: '/fragments/tech-talks-summary/topic', title: 'Technical deep dive' },
+      { path: '/about', title: 'About the team' },
+      { path: '/', title: 'Home' },
+    ];
+    doc.querySelector('#page-refresh').click();
+    await waitFor(() => doc.querySelector('#page-count').textContent === '6'
+      && doc.querySelector('#page-list').getAttribute('aria-busy') === 'false');
+  }
+
+  function treeKey(item, key) {
+    item.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  }
+
   beforeEach(async () => {
     frame = document.createElement('iframe');
     document.body.append(frame);
@@ -76,8 +94,125 @@ describe('Local content Studio browser', () => {
     assert.equal(doc.querySelector('#page-summary').textContent, '0 of 1 pages');
     doc.querySelector('#page-list .empty button').click();
     assert.equal(input.value, '');
-    assert.include(doc.querySelector('#page-list').textContent, 'Home');
+    assert.include(doc.querySelector('#page-list [data-page-path]').title, 'Home');
     assert.equal(doc.querySelector('#page-summary').textContent, '1 local page in content/');
+  });
+
+  it('groups pages by real folders and distinguishes a landing page from a directory index', async () => {
+    await showPageTree();
+    const root = doc.querySelector('#page-list');
+    assert.equal(root.getAttribute('role'), 'tree');
+    assert.deepEqual(
+      [...root.children].map((item) => item.getAttribute('aria-label')),
+      ['communities', 'fragments', 'about.html', 'communities.html', 'index.html'],
+    );
+    const folder = doc.querySelector('[data-folder-path="/communities"]');
+    assert.equal(folder.getAttribute('aria-expanded'), 'false');
+    assert.equal(folder.querySelector('.page-tree-count').textContent, '2');
+    assert.isTrue(folder.querySelector('[role="group"]').hidden);
+    folder.firstElementChild.click();
+    const opened = doc.querySelector('[data-folder-path="/communities"]');
+    assert.equal(opened.getAttribute('aria-expanded'), 'true');
+    assert.isFalse(opened.querySelector('[role="group"]').hidden);
+    assert.equal(opened.querySelector('[data-page-path="/communities/"]').getAttribute('aria-label'), 'index.html');
+    assert.equal(root.querySelector('[data-page-path="/communities"]').getAttribute('aria-level'), '1');
+    assert.equal(root.querySelector('[data-page-path="/communities/details"]').getAttribute('aria-level'), '2');
+  });
+
+  it('supports IDE-style roving focus, arrow navigation, Home, End and type-ahead', async () => {
+    await showPageTree();
+    const initialPath = doc.querySelector('#page-path').value;
+    const folder = doc.querySelector('[data-folder-path="/communities"]');
+    folder.focus();
+    treeKey(folder, 'ArrowRight');
+    assert.equal(doc.activeElement.dataset.folderPath, '/communities');
+    treeKey(doc.activeElement, 'ArrowRight');
+    assert.equal(doc.activeElement.dataset.pagePath, '/communities/details');
+    treeKey(doc.activeElement, 'ArrowDown');
+    assert.equal(doc.activeElement.dataset.pagePath, '/communities/');
+    treeKey(doc.activeElement, 'ArrowLeft');
+    assert.equal(doc.activeElement.dataset.folderPath, '/communities');
+    treeKey(doc.activeElement, 'ArrowLeft');
+    assert.equal(doc.activeElement.getAttribute('aria-expanded'), 'false');
+    treeKey(doc.activeElement, 'ArrowDown');
+    assert.equal(doc.activeElement.dataset.folderPath, '/fragments');
+    treeKey(doc.activeElement, 'End');
+    assert.equal(doc.activeElement.dataset.pagePath, '/');
+    treeKey(doc.activeElement, 'Home');
+    assert.equal(doc.activeElement.dataset.folderPath, '/communities');
+    treeKey(doc.activeElement, 'f');
+    assert.equal(doc.activeElement.dataset.folderPath, '/fragments');
+    assert.equal(doc.querySelectorAll('#page-list [tabindex="0"]').length, 1);
+    assert.equal(doc.querySelector('#page-path').value, initialPath);
+  });
+
+  it('reveals an opened document in its folders and keeps selection separate from keyboard focus', async () => {
+    await showPageTree();
+    doc.querySelector('#page-path').value = '/fragments/tech-talks-summary/topic';
+    doc.querySelector('#page-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await waitFor(() => doc.querySelector('#state').textContent === 'Saved locally'
+      && doc.querySelector('[data-page-path="/fragments/tech-talks-summary/topic"]')?.getAttribute('aria-selected') === 'true');
+    assert.equal(doc.querySelector('[data-folder-path="/fragments"]').getAttribute('aria-expanded'), 'true');
+    assert.equal(doc.querySelector('[data-folder-path="/fragments/tech-talks-summary"]').getAttribute('aria-expanded'), 'true');
+    const current = doc.querySelector('[data-page-path="/fragments/tech-talks-summary/topic"]');
+    current.focus();
+    treeKey(current, 'ArrowLeft');
+    assert.equal(doc.activeElement.dataset.folderPath, '/fragments/tech-talks-summary');
+    assert.equal(current.getAttribute('aria-selected'), 'true');
+    assert.equal(doc.querySelectorAll('#page-list [aria-selected="true"]').length, 1);
+    assert.exists(current.querySelector('[aria-label="Delete /fragments/tech-talks-summary/topic"]'));
+  });
+
+  it('reveals matching titles with their ancestor folders and restores browsing expansion after search', async () => {
+    await showPageTree();
+    doc.querySelector('[data-folder-path="/communities"] > .select').click();
+    const search = doc.querySelector('#page-search');
+    search.focus();
+    search.value = 'Technical deep dive';
+    search.dispatchEvent(new Event('input'));
+    assert.equal(doc.querySelector('#page-summary').textContent, '1 of 6 pages');
+    assert.equal(doc.querySelector('[data-folder-path="/fragments"]').getAttribute('aria-expanded'), 'true');
+    assert.equal(doc.querySelector('[data-folder-path="/fragments/tech-talks-summary"]').getAttribute('aria-expanded'), 'true');
+    assert.include(doc.querySelector('[data-page-path="/fragments/tech-talks-summary/topic"]').title, 'Technical deep dive');
+    const branch = doc.querySelector('[data-folder-path="/fragments"]');
+    branch.focus();
+    treeKey(branch, 'ArrowLeft');
+    assert.equal(doc.activeElement.getAttribute('aria-expanded'), 'false');
+    search.focus();
+    search.value = '';
+    search.dispatchEvent(new Event('input'));
+    assert.equal(doc.activeElement, search);
+    assert.equal(doc.querySelector('[data-folder-path="/communities"]').getAttribute('aria-expanded'), 'true');
+    assert.equal(doc.querySelector('[data-folder-path="/fragments"]').getAttribute('aria-expanded'), 'false');
+    assert.equal(doc.querySelector('#page-summary').textContent, '6 local pages in content/');
+  });
+
+  it('preserves expanded folders and focused rows across background catalog refreshes', async () => {
+    await showPageTree();
+    const folder = doc.querySelector('[data-folder-path="/communities"]');
+    folder.firstElementChild.click();
+    treeKey(doc.activeElement, 'ArrowRight');
+    assert.equal(doc.activeElement.dataset.pagePath, '/communities/details');
+    frame.contentWindow.pages.push({ path: '/communities/new-page', title: 'New content from an agent' });
+    doc.querySelector('#page-refresh').click();
+    await waitFor(() => doc.querySelector('#page-count').textContent === '7'
+      && doc.querySelector('#page-list').getAttribute('aria-busy') === 'false');
+    assert.equal(doc.activeElement.dataset.pagePath, '/communities/details');
+    assert.equal(doc.querySelector('[data-folder-path="/communities"]').getAttribute('aria-expanded'), 'true');
+    assert.equal(doc.querySelector('[data-folder-path="/fragments"]').getAttribute('aria-expanded'), 'false');
+    assert.include(doc.querySelector('[data-page-path="/communities/new-page"]').title, 'New content from an agent');
+  });
+
+  it('does not discard a draft when navigating to a tree page and cancelling the confirmation', async () => {
+    await showPageTree();
+    const initialPath = doc.querySelector('#page-path').value;
+    edit('Draft stays while browsing folders');
+    doc.querySelector('[data-page-path="/about"] > .select').click();
+    await answerDialog(false);
+    assert.equal(doc.querySelector('#page-path').value, initialPath);
+    assert.equal(editor.querySelector('p').textContent, 'Draft stays while browsing folders');
+    assert.equal(doc.querySelector('[data-page-path="/about"]').getAttribute('aria-selected'), 'false');
+    assert.isFalse(doc.querySelector('#save').disabled);
   });
 
   it('preserves a draft through an offline save and clears the persistent error on recovery', async () => {
@@ -125,12 +260,12 @@ describe('Local content Studio browser', () => {
     frame.contentWindow.pages.push({ path: '/newer-page', title: 'Newest page' });
     edit('Refresh catalog after save');
     doc.querySelector('#save').click();
-    await waitFor(() => doc.querySelector('#page-list').textContent.includes('Newest page'));
+    await waitFor(() => doc.querySelector('[data-page-path="/newer-page"]'));
     frame.contentWindow.releasePageList();
     await new Promise((resolve) => {
       setTimeout(resolve, 30);
     });
-    assert.include(doc.querySelector('#page-list').textContent, 'Newest page');
+    assert.include(doc.querySelector('[data-page-path="/newer-page"]').title, 'Newest page');
     assert.equal(doc.querySelector('#page-count').textContent, '2');
   });
 
@@ -536,13 +671,13 @@ describe('Local content Studio browser', () => {
     frame.contentWindow.pages[0].title = 'Updated page title';
     frame.contentWindow.agentState.turn = 1;
     await waitFor(() => doc.querySelector('[data-name="workflow-spotlight"]')
-      && doc.querySelector('#page-list').textContent.includes('Agent-created content'));
-    assert.include(doc.querySelector('#page-list').textContent, 'Updated page title');
+      && doc.querySelector('#page-list [title*="Agent-created content"]'));
+    assert.exists(doc.querySelector('#page-list [title*="Updated page title"]'));
     assert.equal(editor.querySelector('p').textContent, 'Keep my draft while the catalog refreshes');
     assert.isFalse(doc.querySelector('#save').disabled);
     frame.contentWindow.pages[0].title = 'Partial changes after stopping';
     doc.querySelector('#agent-disconnect').click();
-    await waitFor(() => doc.querySelector('#page-list').textContent.includes('Partial changes after stopping'));
+    await waitFor(() => doc.querySelector('#page-list [title*="Partial changes after stopping"]'));
   });
 
   it('does not revive a disconnected conversation when an older poll returns late', async () => {

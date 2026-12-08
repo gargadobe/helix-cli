@@ -102,7 +102,10 @@ my-site/
 
 For an existing EDS site without `content/`, `aem up --studio` automatically reads
 the site's sitemap (including nested sitemap indexes), downloads undecorated
-`.plain.html` pages, and stores editable documents under `content/`. It uses
+`.plain.html` pages over HTTP, and stores editable documents under `content/`.
+This is the same workflow for DA-backed sites and sites with other content sources:
+Studio does not clone the DA repository, create a content Git repository, download
+all DA assets, or require DA sign-in to import public pages. It uses
 `--url` when supplied, otherwise the project-inferred preview origin. If no source
 can be determined, it asks for the preview or live site URL. In a non-interactive
 terminal, supply it explicitly:
@@ -133,11 +136,27 @@ This imports EDS page structure, not the browser's decorated DOM or scripts.
 Referenced images, data endpoints, and other remote assets are not an offline
 mirror. Navigation/footer fragments are also requested when available.
 
-For a da.live authoring checkout with content history and push support, the
-separate `aem content clone --all` (or `--path /products`) workflow remains
-available. Do not clone over local edits; use the content merge workflow to
-update that checkout. Sitemap imports do not create a da.live authoring connection
-or publishing configuration. Use extension-less page paths such as `/products`.
+Connecting DA for uploads is separate from importing local pages and must not
+replace those pages. Sitemap imports do not create a DA publishing connection or
+guess a DA destination. The advanced standalone `aem content clone` command remains
+available for existing content-history workflows, but is not part of Studio
+onboarding or a prerequisite for local authoring. Use extension-less page paths
+such as `/products`.
+
+In Studio's **Changes** panel, enter the DA `organization/site` and choose
+**Connect DA publishing**. This uses server-side DA APIs; it does not clone content
+or open a browser for authentication. Configure `AEM_DA_TOKEN` in the Studio
+server's environment, or supply an existing valid project-cached DA token.
+The token must have access to that DA destination; it is never returned to the UI
+or included in content or code commits. Missing or expired credentials are reported
+without launching an interactive sign-in.
+
+Select the local documents to send, choose **Review selected DA files**, inspect
+their comparisons against the current DA source, then confirm **Push content to DA**.
+Unselected pages are not uploaded. Studio checks the remote source again before
+writing and refuses to overwrite a newer remote edit. Updating DA source does not
+invoke the EDS live-publish API. Code is committed and pushed separately to the
+current Git branch; use a feature branch when testing.
 
 To run directly from an unlinked CLI checkout, replace `aem` with
 `node /path/to/helix-cli/index.js`; run `npm ci` in the CLI checkout first.

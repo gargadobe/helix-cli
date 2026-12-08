@@ -22,6 +22,7 @@ import StudioBlocks from './StudioBlocks.js';
 import StudioPages from './StudioPages.js';
 import discoverAgents from './StudioAgents.js';
 import StudioAgentBridge from './StudioAgentBridge.js';
+import StudioChanges from './StudioChanges.js';
 
 const ROUTE = '/.aem/cli/studio';
 const ASSETS = fileURLToPath(new URL('../../packages/browser-injectables/src/', import.meta.url));
@@ -31,7 +32,7 @@ function fail(status, message) {
   throw Object.assign(new Error(message), { status });
 }
 
-const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-dialog.js', 'studio.css'];
+const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-dialog.js', 'studio-changes.js', 'studio.css'];
 
 const SHELL = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -64,6 +65,7 @@ const SHELL = `<!doctype html>
 <button role="tab" type="button" id="tab-pages" aria-controls="panel-pages" aria-selected="false" tabindex="-1" data-icon="pages" aria-label="Pages"><span aria-hidden="true">Pages</span></button>
 <button role="tab" type="button" id="tab-outline" aria-controls="panel-outline" aria-selected="true" data-icon="outline" aria-label="Outline"><span aria-hidden="true">Outline</span></button>
 <button role="tab" type="button" id="tab-blocks" aria-controls="panel-blocks" aria-selected="false" tabindex="-1" data-icon="blocks" aria-label="Blocks"><span aria-hidden="true">Blocks</span></button>
+<button role="tab" type="button" id="tab-changes" aria-controls="panel-changes" aria-selected="false" tabindex="-1" data-icon="changes" aria-label="Changes"><span aria-hidden="true">Changes</span></button>
 <button role="tab" type="button" id="tab-ai" aria-controls="panel-ai" aria-selected="false" tabindex="-1" data-icon="sparkles" aria-label="AI workspace"><span aria-hidden="true">AI</span></button></nav>
 <aside class="sidebar">
 <section role="tabpanel" id="panel-pages" aria-labelledby="tab-pages" hidden>
@@ -78,7 +80,7 @@ const SHELL = `<!doctype html>
 <div class="search"><span data-icon="search" aria-hidden="true"></span>
 <input id="page-search" type="search" placeholder="Search pages" aria-label="Search pages"></div>
 <p id="page-summary" class="hint catalog-summary" role="status">Loading local pages…</p>
-<ul id="page-list" class="list" aria-label="Local pages"></ul></section>
+<ul id="page-list" class="list page-tree" role="tree" aria-label="Local pages"></ul></section>
 <section role="tabpanel" id="panel-outline" aria-labelledby="tab-outline">
 <div class="panel-head"><h2>Outline</h2>
 <button id="add-section" type="button" class="icon-button" data-icon="add" data-tip="Add section" aria-label="Add section"></button></div>
@@ -103,6 +105,14 @@ const SHELL = `<!doctype html>
 <p id="insert-target" class="hint target"><span data-icon="pin" aria-hidden="true"></span><span></span></p>
 <p id="block-feedback" class="hint" role="status" aria-live="polite"></p>
 <ul id="block-list" class="cards"></ul></section>
+<section role="tabpanel" id="panel-changes" aria-labelledby="tab-changes" hidden>
+<div class="panel-head"><h2>Changes</h2><button id="changes-refresh" type="button" class="icon-button" data-icon="refresh" aria-label="Refresh changes"></button></div>
+<p class="hint">Pages are local HTML files in content/, imported over HTTP from the site sitemap. Saving does not publish. Content and credentials are excluded from code commits.</p>
+<p id="changes-draft" class="hint" role="status" hidden>Save your document before pushing content. Unsaved editor changes are not included.</p>
+<label class="changes-message" for="changes-message">Code commit message<textarea id="changes-message" rows="3" maxlength="500" required placeholder="Describe the code changes"></textarea></label>
+<div id="changes-list"></div>
+<dialog id="changes-diff" class="studio-dialog changes-diff" aria-label="Saved file comparison" hidden></dialog>
+</section>
 <section role="tabpanel" id="panel-ai" aria-labelledby="tab-ai" hidden>
 <div class="panel-head"><h2 id="ai-heading" tabindex="-1">AI workspace</h2></div>
 <div class="agent-context"><span id="agent-status" class="badge" role="status">Not checked</span>
@@ -160,6 +170,7 @@ export default class ContentStudio {
     this.pending = new Map();
     this.blocks = new StudioBlocks(project);
     this.pages = new StudioPages(project);
+    this.changes = new StudioChanges(project, this.pages);
     this.agent = new StudioAgentBridge(project.directory);
     this.server.once?.('stopping', () => this.agent.close());
   }
@@ -346,6 +357,21 @@ export default class ContentStudio {
       res.json(await this.save(req.query.path, req.body));
     }));
     const json = express.json({ limit: '2mb' });
+    router.get('/changes', asyncHandler(async (req, res) => {
+      res.json(await this.changes.status());
+    }));
+    router.get('/changes/diff', asyncHandler(async (req, res) => {
+      res.json(await this.changes.diff(req.query.target, req.query.path));
+    }));
+    router.post('/changes/content/connect', mutation, json, asyncHandler(async (req, res) => {
+      res.json(await this.changes.connectContent(req.body));
+    }));
+    router.post('/changes/content/review', mutation, json, asyncHandler(async (req, res) => {
+      res.json(await this.changes.reviewContent(req.body));
+    }));
+    router.post('/changes/publish/:target', mutation, json, asyncHandler(async (req, res) => {
+      res.json(await this.changes.publish(req.params.target, req.body));
+    }));
     router.post('/agent/state', mutation, json, (req, res) => {
       const after = Number.isSafeInteger(req.body?.after) ? req.body.after : 0;
       res.json(this.agent.snapshot(after));

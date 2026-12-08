@@ -1,0 +1,357 @@
+/*
+ * Copyright 2026 Adobe. All rights reserved.
+ * This file is licensed to you under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License. You may obtain a copy
+ * of the License at http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under
+ * the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
+ * OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ */
+import assert from 'assert';
+import path from 'path';
+import fs from 'fs-extra';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+import sinon from 'sinon';
+import StudioChanges from '../src/server/StudioChanges.js';
+import { DaClient } from '../src/content/da-api.js';
+import { createTestRoot } from './utils.js';
+
+const execute = promisify(execFile);
+
+describe('Studio saved changes and publishing', function tests() {
+  this.timeout(15000);
+  let root;
+  let project;
+  let content;
+  let changes;
+  let savedAdmin;
+  let savedApiToken;
+
+  async function command(directory, ...args) {
+    const { stdout } = await execute('git', args, {
+      cwd: directory,
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'Studio test',
+        GIT_AUTHOR_EMAIL: 'studio@example.com',
+        GIT_COMMITTER_NAME: 'Studio test',
+        GIT_COMMITTER_EMAIL: 'studio@example.com',
+      },
+    });
+    return stdout.trim();
+  }
+
+  async function commit(directory, message = 'Test baseline') {
+    await command(directory, 'add', '.');
+    await command(directory, 'commit', '-m', message);
+    return command(directory, 'rev-parse', 'HEAD');
+  }
+
+  async function connectContent() {
+    await fs.outputFile(path.join(content, 'index.html'), '<main>Original</main>');
+    await fs.outputFile(path.join(content, '.gitignore'), '.da-config.json\n');
+    await command(content, 'init', '-b', 'main');
+    const baseline = await commit(content, 'clone: org/site');
+    await command(content, 'update-ref', 'refs/da/synced', baseline);
+    await fs.writeJson(path.join(content, '.da-config.json'), { org: 'org', site: 'site' });
+    await fs.outputJson(path.join(project, '.hlx/.da-token.json'), {
+      access_token: 'test-token', expires_at: Date.now() + 3600000,
+    });
+    return baseline;
+  }
+
+  beforeEach(async () => {
+    savedAdmin = process.env.AEM_DA_ADMIN;
+    savedApiToken = process.env.AEM_DA_TOKEN;
+    delete process.env.AEM_DA_ADMIN;
+    delete process.env.AEM_DA_TOKEN;
+    root = await createTestRoot();
+    project = path.join(root, 'project');
+    content = path.join(project, 'content');
+    await fs.ensureDir(project);
+    await command(project, 'init', '-b', 'main');
+    await fs.outputFile(path.join(project, '.gitignore'), 'content/\n.hlx/\n');
+    await fs.outputFile(path.join(project, 'scripts/app.js'), 'export default 1;\n');
+    await commit(project);
+    await command(root, 'init', '--bare', 'remote.git');
+    await command(project, 'remote', 'add', 'origin', path.join(root, 'remote.git'));
+    await command(project, 'push', '-u', 'origin', 'main');
+    changes = new StudioChanges({ directory: project, log: { info() {} } }, {
+      async files() { return [{ file: path.join(content, 'index.html') }]; },
+    });
+  });
+
+  afterEach(async () => {
+    sinon.restore();
+    if (savedAdmin === undefined) {
+      delete process.env.AEM_DA_ADMIN;
+    } else {
+      process.env.AEM_DA_ADMIN = savedAdmin;
+    }
+    if (savedApiToken === undefined) {
+      delete process.env.AEM_DA_TOKEN;
+    } else {
+      process.env.AEM_DA_TOKEN = savedApiToken;
+    }
+    await fs.remove(root);
+  });
+
+  it('separates saved code from content and credentials, and reviews only listed files', async () => {
+    await fs.outputFile(path.join(project, 'scripts/app.js'), 'export default 2;\n');
+    await fs.outputFile(path.join(project, '.env.local'), 'never-display');
+    await fs.outputFile(path.join(content, 'index.html'), '<main>Local content</main>');
+    const state = await changes.status();
+    assert.deepEqual(state.code.files.map((file) => file.path), ['scripts/app.js']);
+    assert.equal(state.content.canPublish, false);
+    assert.equal(state.content.files[0].status, 'local');
+    const diff = await changes.diff('code', 'scripts/app.js');
+    assert.equal(diff.before, 'export default 1;\n');
+    assert.equal(diff.after, 'export default 2;\n');
+    await assert.rejects(changes.diff('code', '.env.local'), { status: 404 });
+    await assert.rejects(changes.diff('code', '../other'), { status: 404 });
+    await assert.rejects(changes.publish('other', {}), { status: 400 });
+  });
+
+  it('rejects stale reviews and publishes exactly reviewed code to a local bare remote', async () => {
+    const file = path.join(project, 'scripts/app.js');
+    await fs.writeFile(file, 'export default 2;\n');
+    const stale = await changes.code();
+    await fs.writeFile(file, 'export default 3;\n');
+    await assert.rejects(changes.publish('code', { revision: stale.revision, message: 'Update' }), { status: 409 });
+    const reviewed = await changes.code();
+    await changes.publish('code', { revision: reviewed.revision, message: 'Update code' });
+    assert.equal(await command(root, `--git-dir=${path.join(root, 'remote.git')}`, 'show', 'main:scripts/app.js'), 'export default 3;');
+    assert.equal((await changes.code()).canPublish, false);
+  });
+
+  it('retains the local code commit when the remote rejects the push', async () => {
+    await fs.writeFile(path.join(project, 'scripts/app.js'), 'export default 2;\n');
+    await fs.outputFile(path.join(root, 'remote.git/hooks/pre-receive'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const state = await changes.code();
+    await assert.rejects(changes.publish('code', { revision: state.revision, message: 'Retain me' }), { status: 502 });
+    assert.equal(await command(project, 'log', '-1', '--format=%s'), 'Retain me');
+    assert.equal((await changes.code()).ahead, 1);
+    assert.equal(changes.publishing, false);
+  });
+
+  it('sets the upstream after publishing a new feature branch', async () => {
+    await command(project, 'switch', '-c', 'studio-proof');
+    await fs.writeFile(path.join(project, 'scripts/app.js'), 'export default 2;\n');
+    const state = await changes.code();
+    await changes.publish('code', { revision: state.revision, message: 'Feature proof' });
+    assert.equal(await command(project, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/studio-proof');
+    assert.equal((await changes.code()).canPublish, false);
+  });
+
+  it('blocks separately staged edits and secrets even if removed by a later ahead commit', async () => {
+    await fs.writeFile(path.join(project, 'scripts/app.js'), 'staged');
+    await command(project, 'add', 'scripts/app.js');
+    await fs.writeFile(path.join(project, 'scripts/app.js'), 'unstaged');
+    assert.match((await changes.code()).reason, /separately staged/);
+    await commit(project);
+    await fs.writeFile(path.join(project, '.env'), 'fake-test-value');
+    await commit(project);
+    await fs.remove(path.join(project, '.env'));
+    await commit(project);
+    assert.match((await changes.code()).reason, /credential files/);
+  });
+
+  it('rejects symbolic links and enclosing repositories', async () => {
+    await fs.symlink(path.join(project, 'scripts/app.js'), path.join(project, 'link.js'));
+    await assert.rejects(changes.code(), { status: 409 });
+    await fs.remove(path.join(project, 'link.js'));
+    const nested = new StudioChanges({ directory: path.join(project, 'scripts') });
+    assert.equal((await nested.code()).canPublish, false);
+  });
+
+  it('does not trust an arbitrary content HEAD or symlinked configuration as a sync baseline', async () => {
+    await connectContent();
+    await command(content, 'update-ref', '-d', 'refs/da/synced');
+    await command(content, 'commit', '--amend', '-m', 'Not a verified clone');
+    await assert.rejects(changes.content(), { status: 409 });
+    await fs.move(path.join(content, '.da-config.json'), path.join(root, 'config.json'));
+    await fs.symlink(path.join(root, 'config.json'), path.join(content, '.da-config.json'));
+    assert.equal((await changes.content()).canPublish, false);
+  });
+
+  it('uploads modified, added and deleted documents and advances the full sync only after success', async () => {
+    await connectContent();
+    await fs.writeFile(path.join(content, 'index.html'), '<main>Changed</main>');
+    await fs.writeFile(path.join(content, 'new.html'), '<main>New</main>');
+    const get = sinon.stub(DaClient.prototype, 'getSource').callsFake(async (org, site, file) => (
+      file === '/index.html' ? new Response('<main>Original</main>') : null
+    ));
+    const put = sinon.stub(DaClient.prototype, 'putSource').resolves({});
+    const remove = sinon.stub(DaClient.prototype, 'deleteSource').resolves(true);
+    const state = await changes.content();
+    await changes.publish('content', { revision: state.revision });
+    assert.equal(get.callCount, 2);
+    assert.equal(put.callCount, 2);
+    assert.equal(put.firstCall.args[3].toString(), '<main>Changed</main>');
+    assert.equal((await changes.content()).files.length, 0);
+    await fs.remove(path.join(content, 'index.html'));
+    get.callsFake(async () => new Response('<main>Changed</main>'));
+    await changes.publish('content', { revision: (await changes.content()).revision });
+    assert.equal(remove.firstCall.args[2], '/index.html');
+    assert.equal((await changes.content()).files.length, 0);
+  });
+
+  it('uploads already committed additions without attempting an empty commit', async () => {
+    await connectContent();
+    await fs.writeFile(path.join(content, 'new.html'), '<main>New</main>');
+    const head = await commit(content, 'An already committed addition');
+    sinon.stub(DaClient.prototype, 'getSource').resolves(null);
+    const put = sinon.stub(DaClient.prototype, 'putSource').resolves({});
+    await changes.publish('content', { revision: (await changes.content()).revision });
+    assert.equal(put.callCount, 1);
+    assert.equal(await command(content, 'rev-parse', 'HEAD'), head);
+  });
+
+  it('preflights all remote conflicts before uploading any file', async () => {
+    const baseline = await connectContent();
+    await fs.writeFile(path.join(content, 'aaa.html'), '<main>New</main>');
+    await fs.writeFile(path.join(content, 'index.html'), '<main>Changed locally</main>');
+    sinon.stub(DaClient.prototype, 'getSource').callsFake(async (org, site, file) => (
+      file === '/index.html' ? new Response('<main>Remote edit</main>') : null
+    ));
+    const put = sinon.stub(DaClient.prototype, 'putSource').resolves({});
+    await assert.rejects(changes.publish('content', { revision: (await changes.content()).revision }), { status: 409 });
+    assert.equal(put.called, false);
+    assert.equal(await command(content, 'rev-parse', 'refs/da/synced'), baseline);
+  });
+
+  it('retries partial uploads without re-uploading completed files or advancing the baseline early', async () => {
+    const baseline = await connectContent();
+    await fs.writeFile(path.join(content, 'a.html'), 'A');
+    await fs.writeFile(path.join(content, 'b.html'), 'B');
+    const remote = new Map();
+    sinon.stub(DaClient.prototype, 'getSource').callsFake(async (org, site, file) => (
+      remote.has(file) ? new Response(remote.get(file)) : null
+    ));
+    let first = true;
+    const put = sinon.stub(DaClient.prototype, 'putSource').callsFake(async (org, site, file, buffer) => {
+      if (file === '/b.html' && first) {
+        first = false;
+        throw Error('Temporary outage');
+      }
+      remote.set(file, buffer.toString());
+    });
+    await assert.rejects(changes.publish('content', { revision: (await changes.content()).revision }), { status: 502 });
+    assert.equal(await command(content, 'rev-parse', 'refs/da/synced'), baseline);
+    await changes.publish('content', { revision: (await changes.content()).revision });
+    assert.equal(put.callCount, 3);
+    assert.equal((await changes.content()).files.length, 0);
+  });
+
+  it('blocks cross-backend copies and concurrent publishes without issuing a DA write', async () => {
+    await connectContent();
+    await fs.writeFile(path.join(content, 'new.html'), 'New');
+    await fs.writeJson(path.join(content, '.da-config.json'), {
+      org: 'org', site: 'site', daAdmin: 'https://other.example.com',
+    });
+    const state = await changes.content();
+    assert.equal(state.canPublish, false);
+    assert.match(state.reason, /cross-backend/);
+    await assert.rejects(changes.publish('content', { revision: state.revision }), { status: 409 });
+    changes.publishing = true;
+    await assert.rejects(changes.publish('code', {}), { status: 409 });
+  });
+
+  async function connectHttp() {
+    await fs.outputFile(path.join(content, 'index.html'), '<body>Keep home</body>');
+    await fs.outputFile(path.join(content, 'drafts/proof.html'), '<body>Local proof</body>');
+    changes.pages.files = async () => ['index.html', 'drafts/proof.html']
+      .map((file) => ({ file: path.join(content, file) }));
+    await fs.outputJson(path.join(project, '.hlx/.da-token.json'), {
+      access_token: 'test-token', expires_at: Date.now() + 3600000,
+    });
+    const list = sinon.stub(DaClient.prototype, 'list').resolves([]);
+    await changes.connectContent({ org: 'org', site: 'site' });
+    return list;
+  }
+
+  it('connects ordinary HTML to DA using APIs and uploads only the explicitly reviewed selection', async () => {
+    const list = await connectHttp();
+    assert.equal(list.callCount, 1);
+    await assert.rejects(fs.stat(path.join(content, '.git')), { code: 'ENOENT' });
+    const read = sinon.stub(DaClient.prototype, 'getSource').resolves(null);
+    const put = sinon.stub(DaClient.prototype, 'putSource').resolves({});
+    const state = await changes.content();
+    assert.equal(state.canPublish, false);
+    const paths = ['drafts/proof.html'];
+    await changes.reviewContent({ paths, revision: state.revision });
+    const reviewed = await changes.content();
+    assert.equal(reviewed.canPublish, true);
+    assert.deepEqual(reviewed.reviewed, paths);
+    assert.match((await changes.diff('content', paths[0])).baseline, /reviewed/);
+    await assert.rejects(changes.publish('content', {
+      paths: ['index.html', ...paths], revision: reviewed.revision,
+    }), { status: 409 });
+    await changes.publish('content', { paths, revision: reviewed.revision });
+    assert.equal(put.callCount, 1);
+    assert.equal(put.firstCall.args[2], '/drafts/proof.html');
+    assert.equal(read.callCount, 2);
+    assert.deepEqual((await changes.content()).files.map((file) => file.path), ['index.html']);
+    const connection = await fs.readFile(path.join(content, '.aem-studio-da.json'), 'utf8');
+    assert.doesNotMatch(connection, /test-token|access_token/);
+  });
+
+  it('rejects remote edits or local edits made after the explicit DA comparison', async () => {
+    await connectHttp();
+    const read = sinon.stub(DaClient.prototype, 'getSource').resolves(null);
+    const put = sinon.stub(DaClient.prototype, 'putSource').resolves({});
+    const paths = ['drafts/proof.html'];
+    await changes.reviewContent({ paths, revision: (await changes.content()).revision });
+    read.resolves(new Response('Someone else created this page'));
+    await assert.rejects(changes.publish('content', {
+      paths, revision: (await changes.content()).revision,
+    }), { status: 409 });
+    assert.equal(put.callCount, 0);
+    read.resolves(null);
+    await changes.reviewContent({ paths, revision: (await changes.content()).revision });
+    const reviewed = await changes.content();
+    await fs.writeFile(path.join(content, paths[0]), 'A new local edit');
+    await assert.rejects(changes.publish('content', {
+      paths, revision: reviewed.revision,
+    }), { status: 409 });
+    assert.equal(put.callCount, 0);
+  });
+
+  it('retries partial API-only uploads without resending successful files or losing the review', async () => {
+    await connectHttp();
+    const remote = new Map();
+    sinon.stub(DaClient.prototype, 'getSource').callsFake(async (org, site, file) => (
+      remote.has(file) ? new Response(remote.get(file)) : null
+    ));
+    let failed = false;
+    const put = sinon.stub(DaClient.prototype, 'putSource').callsFake(async (org, site, file, bytes) => {
+      if (file === '/index.html' && !failed) {
+        failed = true;
+        throw Error('Temporary outage');
+      }
+      remote.set(file, bytes.toString());
+    });
+    const state = await changes.content();
+    const paths = state.files.map((file) => file.path);
+    await changes.reviewContent({ paths, revision: state.revision });
+    await assert.rejects(changes.publish('content', { paths, revision: state.revision }), { status: 502 });
+    assert.equal((await changes.content()).canPublish, true);
+    await changes.publish('content', { paths, revision: state.revision });
+    assert.equal(put.callCount, 3);
+    assert.equal((await changes.content()).files.length, 0);
+  });
+
+  it('reports missing API credentials without starting browser authentication or DA requests', async () => {
+    await fs.ensureDir(content);
+    const list = sinon.stub(DaClient.prototype, 'list').resolves([]);
+    await assert.rejects(changes.connectContent({ org: 'org', site: 'site' }), {
+      status: 401,
+    });
+    assert.equal(list.callCount, 0);
+    assert.equal(changes.publishing, false);
+    await assert.rejects(fs.stat(path.join(content, '.aem-studio-da.json')), { code: 'ENOENT' });
+  });
+});
