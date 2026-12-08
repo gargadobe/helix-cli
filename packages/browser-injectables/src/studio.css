@@ -255,11 +255,24 @@ a.icon-button { text-decoration: none; }
 
 /* Component: Changes review. Uses the existing state, focus and surface tokens. */
 .change-group { display: flex; flex-direction: column; gap: var(--space-md); padding-block: var(--space-lg); border-bottom: 1px solid var(--gray-200); }
+.change-group[hidden] { display: none; }
+.changes-tabs { display: flex; gap: var(--space-sm); padding-block: var(--space-sm); border-bottom: 1px solid var(--gray-200); }
+.changes-tabs > button { flex: 1; min-width: 0; gap: var(--space-sm); border-color: transparent; background: transparent; }
+.changes-tabs > button[aria-selected="true"] { color: var(--accent); background: var(--gray-100); border-color: var(--gray-300); }
+.changes-auth { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-sm); }
+.changes-auth a { font-size: 12px; }
 .change-group h3, .changes-diff h3 { margin: 0; font-size: 14px; overflow-wrap: anywhere; min-width: 0; }
 .change-group .hint { overflow-wrap: anywhere; }
 .change-group > button { align-self: flex-start; max-width: 100%; padding-inline: var(--space-sm); }
 .change-files { list-style: none; padding: 0; margin: 0; }
 .change-files li { display: flex; align-items: center; gap: var(--space-xs); min-width: 0; }
+.change-files ul { list-style: none; padding-left: var(--space-md); margin-left: var(--space-sm); border-left: 1px solid var(--gray-200); }
+.change-files .change-folder { display: block; }
+.change-folder summary { cursor: pointer; min-height: var(--control); align-content: center; padding-inline: var(--space-xs); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: var(--radius); }
+.change-folder summary .badge { margin-left: var(--space-sm); }
+.change-folder summary:hover { background: var(--gray-100); }
+.change-folder summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.change-select { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; width: var(--control); min-height: var(--control); cursor: pointer; }
 .change-files input[type="checkbox"] { flex: 0 0 auto; width: 18px; height: 18px; }
 .change-files button { width: 100%; min-width: 0; height: auto; min-height: var(--control); padding: var(--space-xs); justify-content: flex-start; text-align: left; }
 .change-files button > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px var(--font-code); }

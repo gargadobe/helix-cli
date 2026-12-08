@@ -433,7 +433,7 @@ function clear() {
 }
 
 function showTab(name) {
-  for (const tab of document.querySelectorAll('[role="tab"]')) {
+  for (const tab of document.querySelectorAll('[role="tab"][id^="tab-"]')) {
     const active = tab.id === `tab-${name}`;
     tab.setAttribute('aria-selected', String(active));
     tab.tabIndex = active ? 0 : -1;
@@ -461,7 +461,7 @@ function initChrome() {
     showTab('ai');
     $('#ai-heading')?.focus();
   });
-  const tabs = [...document.querySelectorAll('[role="tab"]')];
+  const tabs = [...document.querySelectorAll('[role="tab"][id^="tab-"]')];
   tabs.forEach((tab, index) => {
     tab.addEventListener('click', () => showTab(tab.id.slice(4)));
     tab.addEventListener('keydown', (event) => {

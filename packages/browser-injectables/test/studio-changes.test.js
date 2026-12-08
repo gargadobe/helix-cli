@@ -76,6 +76,9 @@ describe('Studio Changes panel', () => {
       on(name, callback) { events.set(name, callback); },
       async request(url) {
         requests.push(url);
+        if (url.endsWith('/content/auth')) {
+          return state.authentication;
+        }
         if (url.includes('/diff?')) {
           return {
             path: 'index.html',
@@ -100,12 +103,114 @@ describe('Studio Changes panel', () => {
 
   it('loads lazily and keeps code and content destinations separate', async () => {
     assert.equal(requests.length, 0);
+    assert.isNull(panel.querySelector('#changes-message'));
     await open();
     assert.deepEqual([...panel.querySelectorAll('h3')].map((heading) => heading.textContent), [
-      'Code → Git', 'Content → DA',
+      'Content → DA', 'Code → Git',
     ]);
-    assert.include(panel.textContent, 'scripts/app.js');
+    assert.isNotNull(panel.querySelector('button[title="scripts/app.js"]'));
     assert.include(panel.textContent, 'index.html');
+    assert.equal(mutations.length, 0);
+  });
+
+  it('switches independent tabs with the keyboard and keeps the commit message in Code', async () => {
+    await open();
+    const content = panel.querySelector('#changes-tab-content');
+    const code = panel.querySelector('#changes-tab-code');
+    assert.equal(content.getAttribute('aria-selected'), 'true');
+    assert.isFalse(panel.querySelector('#changes-content').hidden);
+    assert.isTrue(panel.querySelector('#changes-code').hidden);
+    assert.isNotNull(panel.querySelector('#changes-code #changes-message'));
+    content.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    assert.equal(document.activeElement, code);
+    assert.equal(code.getAttribute('aria-selected'), 'true');
+    assert.equal(content.tabIndex, -1);
+    assert.isTrue(panel.querySelector('#changes-content').hidden);
+    assert.isFalse(panel.querySelector('#changes-code').hidden);
+    code.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    assert.equal(document.activeElement, content);
+    assert.equal(mutations.length, 0);
+  });
+
+  it('groups files into nested folders and preserves collapsed state, tab and commit draft', async () => {
+    state.code.files.push(
+      { path: 'blocks/cards/cards.js', status: 'added' },
+      { path: 'blocks/cards/cards.css', status: 'modified' },
+      { path: 'blocks/hero/hero.js', status: 'deleted' },
+    );
+    await open();
+    panel.querySelector('#changes-tab-code').click();
+    const folder = panel.querySelector('[data-change-folder="code:blocks/cards/"]');
+    assert.equal(folder.querySelector('summary > span').textContent, 'cards');
+    assert.equal(folder.querySelector('summary .badge').textContent, '2');
+    assert.deepEqual([...folder.querySelectorAll('button > span:last-child')].map((name) => name.textContent), [
+      'cards.css', 'cards.js',
+    ]);
+    assert.equal(panel.querySelector('#changes-tab-code .badge').textContent, '4');
+    panel.querySelector('button[title="blocks/cards/cards.js"]').click();
+    await waitFor(() => requests.some((url) => url.endsWith('target=code&path=blocks%2Fcards%2Fcards.js')));
+    panel.querySelector('dialog').close();
+    folder.open = false;
+    panel.querySelector('#changes-message').value = 'Keep this commit draft';
+    panel.querySelector('#changes-refresh').click();
+    await waitFor(() => panel.querySelector('[data-change-folder="code:blocks/cards/"]') !== folder);
+    assert.isFalse(panel.querySelector('[data-change-folder="code:blocks/cards/"]').open);
+    assert.isFalse(panel.querySelector('#changes-code').hidden);
+    assert.equal(panel.querySelector('#changes-message').value, 'Keep this commit draft');
+  });
+
+  it('starts and cancels Adobe sign-in without connecting or uploading content', async () => {
+    state.authentication = { state: 'idle', authenticated: false };
+    studio.mutate = async (...args) => {
+      mutations.push(args);
+      state.authentication = {
+        state: args[0].endsWith('/cancel') ? 'idle' : 'waiting',
+        authenticated: false,
+        message: 'No content uploaded.',
+      };
+      return state.authentication;
+    };
+    await open();
+    assert.equal(mutations.length, 0);
+    panel.querySelector('[data-da-auth="signin"]').click();
+    await waitFor(() => panel.querySelector('[data-da-auth="cancel"]'));
+    assert.isTrue(panel.querySelector('[data-publish="content"]').disabled);
+    panel.querySelector('[data-da-auth="cancel"]').click();
+    await waitFor(() => panel.querySelector('[data-da-auth="signin"]'));
+    assert.deepEqual(mutations.map(([url]) => url), [
+      '/studio/changes/content/auth', '/studio/changes/content/auth/cancel',
+    ]);
+  });
+
+  it('keeps API-token authentication noninteractive and available without browser sign-in', async () => {
+    state.authentication = { state: 'idle', authenticated: true, method: 'api-token' };
+    await open();
+    assert.isTrue(panel.querySelector('[data-da-auth="signin"]').disabled);
+    assert.include(panel.textContent, 'AEM_DA_TOKEN');
+    assert.isFalse(panel.querySelector('[data-publish="content"]').disabled);
+    assert.equal(mutations.length, 0);
+  });
+
+  it('updates completed browser sign-in without automatically uploading or connecting', async () => {
+    state.authentication = { state: 'waiting', authenticated: false };
+    await open();
+    assert.isTrue(panel.querySelector('[data-publish="content"]').disabled);
+    state.authentication = { state: 'signed-in', authenticated: true, message: 'Signed in with Adobe.' };
+    await waitFor(() => panel.querySelector('.changes-auth').textContent.includes('Signed in with Adobe.'));
+    assert.isNotNull(panel.querySelector('[data-da-auth="signin"]'));
+    assert.equal(mutations.length, 0);
+    assert.isFalse(panel.querySelector('[data-publish="content"]').disabled);
+  });
+
+  it('keeps failed sign-in recoverable without changing content or the selected tab', async () => {
+    studio.mutate = async () => {
+      throw Error('Callback port 9898 is unavailable');
+    };
+    await open();
+    panel.querySelector('[data-da-auth="signin"]').click();
+    await waitFor(() => messages.length > 0 && !panel.querySelector('[data-da-auth="signin"]').disabled);
+    assert.deepEqual(messages[0], ['Callback port 9898 is unavailable', true]);
+    assert.equal(panel.querySelector('#changes-tab-content').getAttribute('aria-selected'), 'true');
     assert.equal(mutations.length, 0);
   });
 

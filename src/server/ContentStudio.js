@@ -107,7 +107,7 @@ const SHELL = `<!doctype html>
 <ul id="block-list" class="cards"></ul></section>
 <section role="tabpanel" id="panel-changes" aria-labelledby="tab-changes" hidden>
 <div class="panel-head"><h2>Changes</h2><button id="changes-refresh" type="button" class="icon-button" data-icon="refresh" aria-label="Refresh changes"></button></div>
-<p class="hint">Pages are local HTML files in content/, imported over HTTP from the site sitemap. Saving does not publish. Content and credentials are excluded from code commits.</p>
+<p class="hint">Review saved local changes. Content goes to DA; code goes to Git. Saving does not publish.</p>
 <p id="changes-draft" class="hint" role="status" hidden>Save your document before pushing content. Unsaved editor changes are not included.</p>
 <label class="changes-message" for="changes-message">Code commit message<textarea id="changes-message" rows="3" maxlength="500" required placeholder="Describe the code changes"></textarea></label>
 <div id="changes-list"></div>
@@ -172,7 +172,10 @@ export default class ContentStudio {
     this.pages = new StudioPages(project);
     this.changes = new StudioChanges(project, this.pages);
     this.agent = new StudioAgentBridge(project.directory);
-    this.server.once?.('stopping', () => this.agent.close());
+    this.server.once?.('stopping', () => {
+      this.agent.close();
+      this.changes.auth.cancel();
+    });
   }
 
   authorize(req) {
@@ -362,6 +365,16 @@ export default class ContentStudio {
     }));
     router.get('/changes/diff', asyncHandler(async (req, res) => {
       res.json(await this.changes.diff(req.query.target, req.query.path));
+    }));
+    router.get('/changes/content/auth', asyncHandler(async (req, res) => {
+      res.json(await this.changes.auth.snapshot());
+    }));
+    router.post('/changes/content/auth', mutation, json, asyncHandler(async (req, res) => {
+      res.json(await this.changes.signInContent());
+    }));
+    router.post('/changes/content/auth/cancel', mutation, json, asyncHandler(async (req, res) => {
+      this.changes.auth.cancel();
+      res.json(await this.changes.auth.snapshot());
     }));
     router.post('/changes/content/connect', mutation, json, asyncHandler(async (req, res) => {
       res.json(await this.changes.connectContent(req.body));

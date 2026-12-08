@@ -21,6 +21,7 @@ import {
   DaClient, isSameDaAdmin, resolveDaAdmin, getContentType,
 } from '../content/da-api.js';
 import { getValidToken } from '../content/da-auth.js';
+import StudioDaAuth from './StudioDaAuth.js';
 
 const execute = promisify(execFile);
 const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
@@ -50,6 +51,7 @@ export default class StudioChanges {
     this.pages = pages;
     this.log = project.log || console;
     this.publishing = false;
+    this.auth = new StudioDaAuth(this.directory);
   }
 
   // eslint-disable-next-line class-methods-use-this
@@ -280,6 +282,9 @@ export default class StudioChanges {
   }
 
   publishingToken() {
+    if (this.auth.session) {
+      throw fail(409, 'Finish or cancel Adobe sign-in before using DA publishing.');
+    }
     return getValidToken(this.log, process.env.AEM_DA_TOKEN, this.directory, {
       interactive: false,
     });
@@ -405,7 +410,16 @@ export default class StudioChanges {
       }
     };
     const [code, content] = await Promise.all([inspect('code'), inspect('content')]);
-    return { code, content, publishing: this.publishing };
+    return {
+      code, content, publishing: this.publishing, authentication: await this.auth.snapshot(),
+    };
+  }
+
+  async signInContent() {
+    if (this.publishing) {
+      throw fail(409, 'Wait for publishing to finish before signing in.');
+    }
+    return this.auth.start();
   }
 
   async diff(target, file) {

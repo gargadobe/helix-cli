@@ -19,6 +19,7 @@ import ContentStudio from '../src/server/ContentStudio.js';
 import StudioAgentBridge from '../src/server/StudioAgentBridge.js';
 import StudioBlocks from '../src/server/StudioBlocks.js';
 import StudioChanges from '../src/server/StudioChanges.js';
+import StudioDaAuth from '../src/server/StudioDaAuth.js';
 import { createTestRoot } from './utils.js';
 
 describe('Local content Studio', () => {
@@ -149,12 +150,14 @@ describe('Local content Studio', () => {
     const publish = sinon.stub(StudioChanges.prototype, 'publish').resolves({ message: 'Published' });
     const connect = sinon.stub(StudioChanges.prototype, 'connectContent').resolves({});
     const review = sinon.stub(StudioChanges.prototype, 'reviewContent').resolves({});
+    const signIn = sinon.stub(StudioDaAuth.prototype, 'start').resolves({ state: 'waiting' });
+    const cancelSignIn = sinon.stub(StudioDaAuth.prototype, 'cancel');
     await start();
     assert.equal((await fetch(`${base}/changes`)).status, 200);
     sinon.assert.calledOnce(status);
     sinon.assert.notCalled(publish);
     const body = JSON.stringify({ revision: 'reviewed', message: 'Update' });
-    for (const resource of ['publish/code', 'content/connect', 'content/review']) {
+    for (const resource of ['publish/code', 'content/connect', 'content/review', 'content/auth', 'content/auth/cancel']) {
       // eslint-disable-next-line no-await-in-loop
       assert.equal((await fetch(`${base}/changes/${resource}`, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body,
@@ -162,6 +165,8 @@ describe('Local content Studio', () => {
     }
     sinon.assert.notCalled(connect);
     sinon.assert.notCalled(review);
+    sinon.assert.notCalled(signIn);
+    sinon.assert.notCalled(cancelSignIn);
     await session();
     assert.equal((await fetch(`${base}/changes/publish/content`, {
       method: 'POST',
@@ -175,6 +180,10 @@ describe('Local content Studio', () => {
     sinon.assert.notCalled(publish);
     assert.equal((await mutate('/changes/publish/content', 'POST', { revision: 'reviewed' })).status, 200);
     assert.deepEqual(publish.firstCall.args, ['content', { revision: 'reviewed' }]);
+    assert.equal((await mutate('/changes/content/auth', 'POST', {})).status, 200);
+    sinon.assert.calledOnce(signIn);
+    assert.equal((await mutate('/changes/content/auth/cancel', 'POST', {})).status, 200);
+    sinon.assert.calledOnce(cancelSignIn);
   });
 
   it('serves the opt-in shell and packaged assets, with a sandboxed authoring frame', async () => {

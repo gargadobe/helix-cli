@@ -143,13 +143,23 @@ available for existing content-history workflows, but is not part of Studio
 onboarding or a prerequisite for local authoring. Use extension-less page paths
 such as `/products`.
 
-In Studio's **Changes** panel, enter the DA `organization/site` and choose
-**Connect DA publishing**. This uses server-side DA APIs; it does not clone content
-or open a browser for authentication. Configure `AEM_DA_TOKEN` in the Studio
-server's environment, or supply an existing valid project-cached DA token.
+Studio's **Changes** panel separates **Content** and **Code** into tabs, with
+collapsible folder trees and per-file comparisons. The Code tab contains the Git
+commit message and push action.
+
+In **Changes → Content**, choose **Sign in with Adobe** to explicitly open Adobe
+IMS in your browser. The local callback validates a one-time state and caches the
+token privately under `.hlx/`, excluded from Git. Return to Studio after sign-in;
+authentication never uploads content. You can cancel or retry from Studio.
+Port 9898 must be available for the registered local callback.
+
+Alternatively, configure `AEM_DA_TOKEN` in the Studio server's environment, or
+supply an existing valid project-cached DA token. Environment tokens take precedence.
+Enter the DA `organization/site` and choose **Connect DA publishing**.
+All content operations use server-side DA APIs; they do not clone content.
 The token must have access to that DA destination; it is never returned to the UI
-or included in content or code commits. Missing or expired credentials are reported
-without launching an interactive sign-in.
+or included in content or code commits. Background DA requests never open a
+browser; only the explicit sign-in action does.
 
 Select the local documents to send, choose **Review selected DA files**, inspect
 their comparisons against the current DA source, then confirm **Push content to DA**.
