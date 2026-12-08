@@ -20,6 +20,7 @@ import { initAgentWorkspace } from './studio-agents.js';
 import { createDialog } from './studio-dialog.js';
 import { initChanges } from './studio-changes.js';
 import { initSites } from './studio-sites.js';
+import { initDeveloper } from './studio-developer.js';
 
 const route = '/.aem/cli/studio';
 const authoringStyles = new URL('./studio.css', import.meta.url).href;
@@ -221,7 +222,7 @@ function snapshot() {
   editable.normalize();
   const result = { html: cleanHtml() };
   const selection = documentFrame.contentWindow.getSelection();
-  if (selection.rangeCount && editable.contains(selection.getRangeAt(0).commonAncestorContainer)) {
+  if (selection?.rangeCount && editable.contains(selection.getRangeAt(0).commonAncestorContainer)) {
     const range = selection.getRangeAt(0);
     const address = (node) => {
       const indices = [];
@@ -270,7 +271,7 @@ function updateFormatting() {
   }
   const editorDocument = documentFrame.contentDocument;
   const selection = documentFrame.contentWindow.getSelection();
-  const fixedWeight = selection.rangeCount > 0
+  const fixedWeight = selection?.rangeCount > 0
     && [...editable.querySelectorAll('h1,h2,h3,h4,h5,h6,th')]
       .some((node) => selection.getRangeAt(0).intersectsNode(node));
   const bold = $('#format-bar [data-command="bold"]');
@@ -334,8 +335,8 @@ function history(redo = false) {
     range.setStart(nodeAt(start), startOffset);
     range.setEnd(nodeAt(end), endOffset);
     const selection = documentFrame.contentWindow.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
+    selection?.removeAllRanges();
+    selection?.addRange(range);
   }
   documentFrame.contentWindow.focus();
   undoButton.disabled = !undoStack.length;
@@ -806,6 +807,7 @@ const studio = {
 };
 
 try {
+  initDeveloper(studio);
   initChrome();
   initChanges(studio);
   initAgentWorkspace(studio);

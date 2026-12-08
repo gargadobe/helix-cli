@@ -15,6 +15,7 @@ import {
 } from './studio-model.js';
 import { icon, iconButton } from './studio-icons.js';
 import { toggleForm } from './studio-pages.js';
+import blockThumbnail from './studio-block-thumbnails.js';
 
 function element(tag, properties = {}, ...children) {
   const node = Object.assign(document.createElement(tag), properties);
@@ -328,13 +329,6 @@ export function initBlockPicker(studio) {
       && `${block.name} ${block.description}`.toLowerCase().includes(query));
     list.replaceChildren(...visible.map((block) => {
       const tools = element('div', { className: 'card-tools' });
-      if (block.exampleUrl) {
-        const preview = textButton('Preview', 'quiet block-preview-trigger', 'eye');
-        preview.setAttribute('aria-label', `Preview ${block.title}`);
-        preview.setAttribute('aria-haspopup', 'dialog');
-        preview.addEventListener('click', () => showPreview(block, preview));
-        tools.append(preview);
-      }
       if (block.editorUrl) {
         tools.append(link('code', 'Open code in VS Code', block.editorUrl, false));
       } else if (block.sourceUrl) {
@@ -368,6 +362,7 @@ export function initBlockPicker(studio) {
       const card = element(
         'li',
         { className: 'card' },
+        blockThumbnail(block, showPreview),
         element('div', { className: 'card-head' }, icon('block'), element('strong', { textContent: block.title }), badge(block)),
         element('p', { textContent: block.description }),
         ...(block.conflict ? [element('p', { className: 'hint', textContent: block.conflict })] : []),

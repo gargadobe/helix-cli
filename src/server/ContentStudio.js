@@ -24,6 +24,8 @@ import discoverAgents from './StudioAgents.js';
 import StudioAgentBridge from './StudioAgentBridge.js';
 import StudioChanges from './StudioChanges.js';
 import StudioSites from './StudioSites.js';
+import StudioDeveloper from './StudioDeveloper.js';
+import StudioBlockWorkbench from './StudioBlockWorkbench.js';
 
 const ROUTE = '/.aem/cli/studio';
 const ASSETS = fileURLToPath(new URL('../../packages/browser-injectables/src/', import.meta.url));
@@ -53,7 +55,7 @@ export function describeSelection(selection) {
   return ` The author has selected ${target}${text ? ` (it begins: "${text}")` : ''}. Apply requests about "this", "the selection" or "this section" to that content.`;
 }
 
-const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-markdown.js', 'studio-dialog.js', 'studio-changes.js', 'studio-comparison.js', 'studio-sites.js', 'studio-sites.css', 'studio.css'];
+const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-block-thumbnails.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-markdown.js', 'studio-dialog.js', 'studio-changes.js', 'studio-comparison.js', 'studio-sites.js', 'studio-sites.css', 'studio-developer.js', 'studio-developer-checks.js', 'studio-developer.css', 'studio-playground-runtime.js', 'studio.css'];
 
 const SHELL = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -214,6 +216,8 @@ export default class ContentStudio {
     this.changes = new StudioChanges(project, this.pages);
     this.agent = new StudioAgentBridge(project.directory);
     this.sites = new StudioSites(project, server);
+    this.developer = new StudioDeveloper(project, this.pages);
+    this.workbench = new StudioBlockWorkbench(project, { blocks: this.blocks, pages: this.pages });
     this.server.once?.('started', () => {
       this.sites.registerCurrent().catch((error) => this.server.log.warn?.(`Studio site registry: ${error.message}`));
     });
@@ -221,6 +225,7 @@ export default class ContentStudio {
       this.agent.close();
       this.changes.auth.cancel();
       this.sites.close();
+      this.workbench.close();
     });
   }
 
@@ -419,6 +424,29 @@ export default class ContentStudio {
     const json = express.json({ limit: '2mb' });
     router.get('/sites', asyncHandler(async (req, res) => {
       res.json(await this.sites.list());
+    }));
+    router.get('/developer/configuration', asyncHandler(async (req, res) => {
+      res.json(await this.developer.configuration());
+    }));
+    router.get('/developer/index', asyncHandler(async (req, res) => {
+      res.json(await this.developer.index(req.query));
+    }));
+    router.get('/developer/library', asyncHandler(async (req, res) => {
+      res.json(await this.workbench.library());
+    }));
+    router.get('/developer/playground', asyncHandler(async (req, res) => {
+      res.type('html').send(await this.workbench.render(req.query));
+    }));
+    router.post('/developer/screenshots', mutation, json, asyncHandler(async (req, res) => {
+      const origin = `${this.server.scheme}://127.0.0.1:${this.server.port}`;
+      res.json(await this.workbench.capture(req.body, { origin }));
+    }));
+    router.post('/developer/screenshots/baseline', mutation, json, asyncHandler(async (req, res) => {
+      res.json(await this.workbench.baseline(req.body));
+    }));
+    router.get('/developer/screenshots/:id/:kind.png', asyncHandler(async (req, res) => {
+      const image = await this.workbench.image(req.params.id, req.params.kind);
+      res.type(image.contentType).sendFile(image.path, { dotfiles: 'allow' });
     }));
     router.post('/sites/open', mutation, json, asyncHandler(async (req, res) => {
       res.json(await this.sites.open(req.body));

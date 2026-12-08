@@ -21,6 +21,7 @@ import StudioBlocks from '../src/server/StudioBlocks.js';
 import StudioChanges from '../src/server/StudioChanges.js';
 import StudioDaAuth from '../src/server/StudioDaAuth.js';
 import StudioSites from '../src/server/StudioSites.js';
+import StudioBlockWorkbench from '../src/server/StudioBlockWorkbench.js';
 import { saveContentBaseline } from '../src/content/site-import.js';
 import { createTestRoot } from './utils.js';
 
@@ -115,6 +116,36 @@ describe('Local content Studio', () => {
     await start(false);
     assert.equal(await (await fetch(base)).text(), 'normal proxy');
     assert.equal(await (await fetch(`${base}/session`)).text(), 'normal proxy');
+  });
+
+  it('protects screenshot capture and baseline promotion with the Studio mutation session', async () => {
+    const capture = sinon.stub(StudioBlockWorkbench.prototype, 'capture').resolves({ id: 'capture-id' });
+    const baseline = sinon.stub(StudioBlockWorkbench.prototype, 'baseline').resolves({ id: 'baseline-id' });
+    await start();
+    for (const resource of ['/developer/screenshots', '/developer/screenshots/baseline']) {
+      // eslint-disable-next-line no-await-in-loop
+      const response = await fetch(`${base}${resource}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+      });
+      assert.equal(response.status, 401);
+    }
+    assert.equal(capture.callCount, 0);
+    assert.equal(baseline.callCount, 0);
+    await session();
+    assert.equal((await mutate('/developer/screenshots', 'POST', { name: 'cards' })).status, 200);
+    assert.deepEqual(capture.firstCall.args, [{ name: 'cards' }, { origin: `http://127.0.0.1:${server.port}` }]);
+    assert.equal((await mutate('/developer/screenshots/baseline', 'POST', { id: 'capture-id' })).status, 200);
+    assert.deepEqual(baseline.firstCall.args, [{ id: 'capture-id' }]);
+    const directory = path.join(root, '.private-captures');
+    await fs.mkdir(directory);
+    const file = path.join(directory, 'current.png');
+    const png = Buffer.from('89504e470d0a1a0a', 'hex');
+    await fs.writeFile(file, png);
+    sinon.stub(StudioBlockWorkbench.prototype, 'image').resolves({ path: file, contentType: 'image/png' });
+    const image = await fetch(`${base}/developer/screenshots/capture-id/current.png`);
+    assert.equal(image.status, 200);
+    assert.equal(image.headers.get('content-type'), 'image/png');
+    assert.deepEqual(Buffer.from(await image.arrayBuffer()), png);
   });
 
   it('protects site startup with the local session and exposes the workspace dashboard', async () => {

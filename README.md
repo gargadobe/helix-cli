@@ -237,6 +237,42 @@ and downloading sample content require network; installed project blocks can
 be reused offline. Collection code includes provenance and its license, and
 shared helpers do not replace the project's runtime.
 
+#### Developer workspace
+
+Open **Developer** in the Studio rail. The workspace keeps your authoring document
+mounted and preserves unsaved edits; diagnostics do not save or publish content.
+
+- **Block inspector** connects current authored markup to the saved preview's
+  decorated DOM, variant classes and installed JS/CSS. Enable click inspection
+  explicitly; blocks match by name and occurrence, so unsaved reordering can
+  make that match approximate.
+- **Page checks** inspect the rendered page for heading, image, control, fragment
+  and block-loading problems and show measured navigation/resource timings.
+  These checks are not Lighthouse, field Core Web Vitals or a complete
+  accessibility audit; cached and cross-origin resource reporting is incomplete.
+- **Configuration** explains locally available code, content and site connections,
+  configuration-file findings and Configuration Service/repoless possibilities.
+  It does not fetch private Admin settings or claim that local files prove the
+  active remote configuration.
+- **Block playground** renders saved project samples with your installed block
+  code and variant classes, separately from the authored page. Optional real PNG
+  captures use an already-installed local Chrome/Chromium in a fresh private
+  profile. No browser is downloaded. Set a baseline explicitly to compare captures
+  at the same sample, variant and viewport; reported PNG equality is not a
+  pixel-difference score. Session captures are temporary; local baselines persist
+  in the project's private Studio cache.
+- **Query index** browses a configured source site's JSON index with pagination,
+  text filtering and optional sheet selection. The default index contains
+  published/live records even on an `aem.page` host; preview indexing is opt-in.
+  Filtering scans at most 1,000 records and labels incomplete totals.
+- **Project library** discovers reusable saved block samples and variants in your
+  own pages. Previewing is read-only; **Insert sample** creates an unsaved,
+  undoable edit. Discovery is bounded and reports when its scan limit is reached.
+
+Block catalog thumbnails are lightweight **Layout sketches**, not screenshots of
+your project or downloaded previews. Select an available preview to load the
+actual external example inside Studio.
+
 #### Reusing Blocks UI
 
 Open **Blocks → Blocks UI** in Studio to browse the

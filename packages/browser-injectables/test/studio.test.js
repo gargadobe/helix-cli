@@ -385,6 +385,10 @@ describe('Local content Studio browser', () => {
     await waitFor(() => doc.querySelector('[aria-label="Preview Hero"]'));
     const button = doc.querySelector('[aria-label="Preview Hero"]');
     assert.equal(button.tagName, 'BUTTON');
+    assert.isTrue(button.classList.contains('block-thumbnail'));
+    assert.include(button.textContent, 'Layout sketch');
+    assert.isNotNull(button.querySelector('svg'));
+    assert.isNull(button.querySelector('iframe, img'));
     button.click();
     const preview = doc.querySelector('.block-preview');
     assert.isTrue(preview.open);
