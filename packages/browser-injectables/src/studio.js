@@ -341,9 +341,10 @@ async function load(pathname, { force = false } = {}) {
     editable = null;
     selected = null;
     undoStack = [];
+    const documentId = crypto.randomUUID();
     await new Promise((resolve) => {
       documentFrame.onload = () => {
-        if (documentFrame.contentDocument.URL !== 'about:srcdoc') {
+        if (documentFrame.contentDocument.documentElement.dataset.studioDocument !== documentId) {
           return;
         }
         const editorDocument = documentFrame.contentDocument;
@@ -386,7 +387,7 @@ async function load(pathname, { force = false } = {}) {
         resolve();
       };
       // WebKit needs allow-scripts for parent listeners; CSP still blocks authored scripts.
-      documentFrame.srcdoc = `<!doctype html><html><head>
+      documentFrame.srcdoc = `<!doctype html><html data-studio-document="${documentId}"><head>
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self' https: data:; base-uri 'self'; form-action 'none'">
         <link rel="stylesheet" href="${route}/studio.css"></head>
         <body class="authoring">${content.innerHTML}</body></html>`;

@@ -144,13 +144,18 @@ onboarding or a prerequisite for local authoring. Use extension-less page paths
 such as `/products`.
 
 Studio's **Changes** panel separates **Content** and **Code** into tabs, with
-collapsible folder trees and per-file comparisons. The Code tab contains the Git
-commit message and push action.
+collapsible folder trees and per-file comparisons. Content comparisons use the
+right Preview pane to show read-only **Before** and **Saved locally** authoring
+views side by side, without replacing an unsaved editor draft. Choose **Back to
+preview** to restore the site preview. Code comparisons remain source-based; the
+Code tab contains the Git commit message and push action.
 
 In **Changes → Content**, choose **Sign in with Adobe** to explicitly open Adobe
 IMS in your browser. The local callback validates a one-time state and caches the
-token privately under `.hlx/`, excluded from Git. Return to Studio after sign-in;
-authentication never uploads content. You can cancel or retry from Studio.
+token privately under `.hlx/`, excluded from Git. Successful sign-in closes the
+Studio-opened popup and returns focus to Studio. If automatic closing is blocked,
+the callback offers a return link and redirects back to Studio. Authentication
+never uploads content. You can cancel or retry from Studio.
 Port 9898 must be available for the registered local callback.
 
 Alternatively, configure `AEM_DA_TOKEN` in the Studio server's environment, or

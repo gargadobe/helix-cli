@@ -83,6 +83,29 @@ describe('Local content Studio browser', () => {
     frame.remove();
   });
 
+  it('ignores a stale authoring load event while the next document is opening', async () => {
+    const documentFrame = doc.querySelector('#document');
+    const descriptor = Object.getOwnPropertyDescriptor(frame.contentWindow.HTMLIFrameElement.prototype, 'srcdoc');
+    let navigate;
+    Object.defineProperty(documentFrame, 'srcdoc', {
+      configurable: true,
+      set(value) { navigate = () => descriptor.set.call(this, value); },
+    });
+    doc.querySelector('#reload').click();
+    await waitFor(() => navigate);
+    try {
+      documentFrame.dispatchEvent(new Event('load'));
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      assert.equal(doc.querySelector('#state').textContent, 'Opening…');
+    } finally {
+      delete documentFrame.srcdoc;
+      navigate();
+    }
+    await waitFor(() => doc.querySelector('#state').textContent === 'Saved locally');
+  });
+
   it('shows real project context and a recoverable empty search with accurate counts', async () => {
     assert.equal(doc.querySelector('#project-name').textContent, 'Craft <studio>');
     assert.isNull(doc.querySelector('#project-name studio'));

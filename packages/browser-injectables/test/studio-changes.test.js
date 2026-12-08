@@ -22,6 +22,9 @@ describe('Studio Changes panel', () => {
   let messages;
   let accepted;
   let state;
+  let diffResult;
+  let originalWindowOpen;
+  let authPopup;
 
   async function waitFor(condition) {
     const end = Date.now() + 3000;
@@ -42,13 +45,24 @@ describe('Studio Changes panel', () => {
   }
 
   beforeEach(() => {
+    originalWindowOpen = window.open;
+    authPopup = {
+      closed: false,
+      document: { title: '', body: { textContent: '' } },
+      location: { replace() {} },
+      close() { this.closed = true; },
+    };
+    window.open = () => authPopup;
     panel = document.createElement('section');
     panel.id = 'panel-changes';
     panel.innerHTML = `<button id="changes-refresh">Refresh</button>
       <p id="changes-draft" hidden>Save your draft</p>
       <textarea id="changes-message" required>Update code</textarea>
       <div id="changes-list"></div>
-      <dialog id="changes-diff" aria-label="Saved file comparison" hidden></dialog>`;
+      <dialog id="changes-diff" aria-label="Saved file comparison" hidden></dialog>
+      <section class="pane" aria-label="Site preview">
+        <div class="stage"><iframe id="preview" title="Site preview"></iframe></div>
+      </section>`;
     document.body.append(panel);
     state = {
       code: {
@@ -70,6 +84,12 @@ describe('Studio Changes panel', () => {
     mutations = [];
     messages = [];
     accepted = false;
+    diffResult = {
+      path: 'index.html',
+      baseline: 'Last DA sync',
+      before: 'Before',
+      after: '<script>Never execute</script>',
+    };
     studio = {
       route: '/studio',
       dirty: false,
@@ -80,12 +100,7 @@ describe('Studio Changes panel', () => {
           return state.authentication;
         }
         if (url.includes('/diff?')) {
-          return {
-            path: 'index.html',
-            baseline: 'Last DA sync',
-            before: 'Before',
-            after: '<script>Never execute</script>',
-          };
+          return diffResult;
         }
         return state;
       },
@@ -99,7 +114,10 @@ describe('Studio Changes panel', () => {
     initChanges(studio);
   });
 
-  afterEach(() => panel.remove());
+  afterEach(() => {
+    window.open = originalWindowOpen;
+    panel.remove();
+  });
 
   it('loads lazily and keeps code and content destinations separate', async () => {
     assert.equal(requests.length, 0);
@@ -167,6 +185,7 @@ describe('Studio Changes panel', () => {
         state: args[0].endsWith('/cancel') ? 'idle' : 'waiting',
         authenticated: false,
         message: 'No content uploaded.',
+        loginUrl: 'https://ims-na1.adobelogin.com/ims/authorize/v2',
       };
       return state.authentication;
     };
@@ -180,6 +199,8 @@ describe('Studio Changes panel', () => {
     assert.deepEqual(mutations.map(([url]) => url), [
       '/studio/changes/content/auth', '/studio/changes/content/auth/cancel',
     ]);
+    assert.deepEqual(mutations[0][2], { openBrowser: false, page: '/' });
+    assert.isTrue(authPopup.closed);
   });
 
   it('keeps API-token authentication noninteractive and available without browser sign-in', async () => {
@@ -189,6 +210,19 @@ describe('Studio Changes panel', () => {
     assert.include(panel.textContent, 'AEM_DA_TOKEN');
     assert.isFalse(panel.querySelector('[data-publish="content"]').disabled);
     assert.equal(mutations.length, 0);
+  });
+
+  it('falls back to the server browser flow when the popup is blocked', async () => {
+    window.open = () => null;
+    state.authentication = { state: 'idle', authenticated: false };
+    studio.mutate = async (...args) => {
+      mutations.push(args);
+      return state.authentication;
+    };
+    await open();
+    panel.querySelector('[data-da-auth="signin"]').click();
+    await waitFor(() => mutations.length === 1);
+    assert.deepEqual(mutations[0][2], { openBrowser: true, page: '/' });
   });
 
   it('updates completed browser sign-in without automatically uploading or connecting', async () => {
@@ -214,7 +248,7 @@ describe('Studio Changes panel', () => {
     assert.equal(mutations.length, 0);
   });
 
-  it('compares saved files as inert text and allows closing failed comparisons', async () => {
+  it('keeps code comparisons as inert text and allows closing failed comparisons', async () => {
     await open();
     panel.querySelectorAll('.change-files button')[1].click();
     const dialog = panel.querySelector('dialog');
@@ -227,10 +261,95 @@ describe('Studio Changes panel', () => {
     studio.request = async () => {
       throw Error('Comparison unavailable');
     };
-    panel.querySelector('.change-files button').click();
+    panel.querySelector('#changes-code .change-files button').click();
     await waitFor(() => dialog.textContent.includes('Comparison unavailable'));
     dialog.querySelector('button').click();
     await waitFor(() => dialog.hidden);
+  });
+
+  it('renders read-only authoring versions in the right pane without changing the site preview', async () => {
+    diffResult.before = '<main><div><h1>Original heading</h1><p>Original copy</p></div></main>';
+    diffResult.after = `<main><div><h1>Updated heading</h1>
+      <div class="columns"><div><div>Column content</div></div></div>
+      <picture><source srcset="javascript:bad"><img src="./media.jpg" onerror="parent.compromised=true"></picture>
+      <script>parent.compromised=true</script><iframe src="/danger"></iframe>
+      <a href="javascript:bad">Read more</a><p contenteditable="true">Read-only copy</p>
+      </div></main>`;
+    await open();
+    const preview = panel.querySelector('#preview');
+    const button = panel.querySelector('#changes-content .change-files button');
+    button.focus();
+    button.click();
+    const comparison = panel.querySelector('.content-comparison');
+    await waitFor(() => comparison.querySelectorAll('iframe').length === 2
+      && comparison.querySelectorAll('iframe')[1].contentDocument?.querySelector('h1'));
+    assert.isFalse(panel.querySelector('dialog').open);
+    assert.isTrue(preview.closest('.pane').classList.contains('comparing'));
+    const frames = comparison.querySelectorAll('iframe');
+    assert.equal(frames[0].contentDocument.querySelector('h1').textContent, 'Original heading');
+    assert.equal(frames[1].contentDocument.querySelector('h1').textContent, 'Updated heading');
+    const after = frames[1].contentDocument;
+    await waitFor(() => after.styleSheets.length > 0);
+    assert.equal(after.styleSheets[0].href, new URL('../src/studio.css', import.meta.url).href);
+    assert.isFalse(after.body.isContentEditable);
+    assert.isNotNull(after.querySelector('.authoring .columns'));
+    assert.isNull(after.querySelector('script, iframe, source, [onerror], [contenteditable], a[href]'));
+    assert.equal(after.querySelector('img').src, `${window.location.origin}/media.jpg`);
+    assert.equal(frames[1].getAttribute('sandbox'), 'allow-same-origin');
+    assert.isUndefined(window.compromised);
+    comparison.querySelector('button').click();
+    assert.isTrue(comparison.hidden);
+    assert.isFalse(preview.closest('.pane').classList.contains('comparing'));
+    assert.strictEqual(panel.querySelector('#preview'), preview);
+    assert.strictEqual(document.activeElement, button);
+    assert.equal(mutations.length, 0);
+  });
+
+  it('explains an unreviewed DA version instead of treating it as a deleted page', async () => {
+    diffResult.before = '';
+    diffResult.beforeState = 'unreviewed';
+    diffResult.after = '<main><h1>Saved local content</h1></main>';
+    diffResult.afterState = 'present';
+    await open();
+    panel.querySelector('#changes-content .change-files button').click();
+    await waitFor(() => panel.querySelector('.comparison-version'));
+    assert.include(panel.querySelector('.comparison-empty').textContent, 'has not been loaded');
+    assert.notInclude(panel.querySelector('.comparison-empty').textContent, 'does not exist');
+    assert.equal(panel.querySelectorAll('.content-comparison iframe').length, 1);
+    assert.equal(mutations.length, 0);
+  });
+
+  it('does not reopen a closed comparison when its request returns late', async () => {
+    await open();
+    let resolve;
+    studio.request = () => new Promise((done) => {
+      resolve = done;
+    });
+    panel.querySelector('#changes-content .change-files button').click();
+    const comparison = panel.querySelector('.content-comparison');
+    assert.isFalse(comparison.hidden);
+    comparison.querySelector('button').click();
+    resolve(diffResult);
+    await new Promise((done) => {
+      setTimeout(done, 20);
+    });
+    assert.isTrue(comparison.hidden);
+    assert.equal(comparison.querySelectorAll('iframe').length, 0);
+  });
+
+  it('keeps failed content comparisons in the right pane and offers an explicit retry', async () => {
+    await open();
+    studio.request = async () => {
+      throw Error('Comparison unavailable');
+    };
+    panel.querySelector('#changes-content .change-files button').click();
+    const comparison = panel.querySelector('.content-comparison');
+    await waitFor(() => comparison.textContent.includes('Comparison unavailable'));
+    assert.isFalse(panel.querySelector('dialog').open);
+    studio.request = async () => diffResult;
+    comparison.querySelector('.comparison-columns button').click();
+    await waitFor(() => comparison.querySelector('iframe'));
+    assert.isFalse(comparison.hidden);
   });
 
   it('never sends a mutation when publishing is cancelled', async () => {

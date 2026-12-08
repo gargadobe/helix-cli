@@ -32,7 +32,7 @@ function fail(status, message) {
   throw Object.assign(new Error(message), { status });
 }
 
-const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-dialog.js', 'studio-changes.js', 'studio.css'];
+const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-dialog.js', 'studio-changes.js', 'studio-comparison.js', 'studio.css'];
 
 const SHELL = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -370,7 +370,11 @@ export default class ContentStudio {
       res.json(await this.changes.auth.snapshot());
     }));
     router.post('/changes/content/auth', mutation, json, asyncHandler(async (req, res) => {
-      res.json(await this.changes.signInContent());
+      const returnTo = new URL(ROUTE, `${req.protocol}://${req.get('host')}`);
+      returnTo.searchParams.set('path', String(req.body?.page || '/'));
+      res.json(await this.changes.signInContent({
+        openBrowser: req.body?.openBrowser !== false, returnTo: returnTo.href,
+      }));
     }));
     router.post('/changes/content/auth/cancel', mutation, json, asyncHandler(async (req, res) => {
       this.changes.auth.cancel();

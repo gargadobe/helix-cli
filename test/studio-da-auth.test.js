@@ -210,4 +210,21 @@ describe('Studio explicit Adobe sign-in', () => {
     assert.equal(snapshot.state, 'error');
     assert.match(snapshot.message, /timed out/);
   });
+
+  it('lets Studio own the popup and returns only to the local Studio', async () => {
+    await assert.rejects(auth.start({
+      openBrowser: false, returnTo: 'https://other.example/.aem/cli/studio',
+    }), /local Studio/);
+    await auth.start({
+      openBrowser: false, returnTo: 'http://127.0.0.1:54110/.aem/cli/studio?path=%2Fdrafts%2Fproof',
+    });
+    assert.equal(open.called, false);
+    const snapshot = await auth.snapshot();
+    assert.equal(snapshot.state, 'waiting');
+    const html = await (await post({}, {}, '/callback', 'GET')).text();
+    assert.match(html, /window\.close\(\)/);
+    assert.match(html, /aem-studio-da-auth-complete/);
+    assert.match(html, /location\.replace\(returnTo\)/);
+    assert.doesNotMatch(html, /postMessage\(\{[^}]*token/);
+  });
 });

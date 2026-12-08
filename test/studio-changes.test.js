@@ -110,6 +110,9 @@ describe('Studio saved changes and publishing', function tests() {
     const diff = await changes.diff('code', 'scripts/app.js');
     assert.equal(diff.before, 'export default 1;\n');
     assert.equal(diff.after, 'export default 2;\n');
+    const localContent = await changes.diff('content', 'index.html');
+    assert.equal(localContent.beforeState, 'unreviewed');
+    assert.equal(localContent.afterState, 'present');
     await assert.rejects(changes.diff('code', '.env.local'), { status: 404 });
     await assert.rejects(changes.diff('code', '../other'), { status: 404 });
     await assert.rejects(changes.publish('other', {}), { status: 400 });
@@ -287,6 +290,7 @@ describe('Studio saved changes and publishing', function tests() {
     assert.equal(reviewed.canPublish, true);
     assert.deepEqual(reviewed.reviewed, paths);
     assert.match((await changes.diff('content', paths[0])).baseline, /reviewed/);
+    assert.equal((await changes.diff('content', paths[0])).beforeState, 'missing');
     await assert.rejects(changes.publish('content', {
       paths: ['index.html', ...paths], revision: reviewed.revision,
     }), { status: 409 });

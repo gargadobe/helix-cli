@@ -73,7 +73,7 @@ export default class StudioDaAuth {
     }
   }
 
-  async start() {
+  async start({ openBrowser = true, returnTo } = {}) {
     if (this.session) {
       throw fail(409, 'An Adobe sign-in is already waiting.');
     }
@@ -85,10 +85,20 @@ export default class StudioDaAuth {
       && !(origin.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname)))) {
       throw fail(400, 'Use an HTTPS Adobe IMS origin.');
     }
+    let returnUrl = null;
+    if (returnTo) {
+      returnUrl = new URL(returnTo);
+      if (!['http:', 'https:'].includes(returnUrl.protocol)
+        || !['localhost', '127.0.0.1', '[::1]'].includes(returnUrl.hostname)
+        || returnUrl.pathname !== '/.aem/cli/studio') {
+        throw fail(400, 'Return to the local Studio only.');
+      }
+    }
     const session = {
       state: crypto.randomBytes(32).toString('hex'),
       tokenFile: resolveDaTokenFile(),
       finishing: false,
+      returnTo: returnUrl?.href || null,
     };
     session.server = http.createServer((req, res) => {
       this.handle(req, res, session).catch(() => {
@@ -130,11 +140,13 @@ export default class StudioDaAuth {
       profile_filter: 'false',
     }).toString();
     session.url = url.href;
-    try {
-      await open(session.url);
-    } catch {
-      if (this.session === session) {
-        this.message = 'Open the Adobe sign-in link below, then return to Studio.';
+    if (openBrowser) {
+      try {
+        await open(session.url);
+      } catch {
+        if (this.session === session) {
+          this.message = 'Open the Adobe sign-in link below, then return to Studio.';
+        }
       }
     }
     return this.snapshot();
@@ -155,7 +167,14 @@ export default class StudioDaAuth {
     if (url.pathname === '/callback' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Adobe sign-in</title></head>
-<body><h1>Adobe sign-in</h1><p role="status">Completing sign-in...</p><script nonce="${nonce}">
+<body><h1>Adobe sign-in</h1><p role="status">Completing sign-in...</p>
+<p><a id="studio-return" hidden>Return to AEM Studio</a></p><script nonce="${nonce}">
+const returnTo = ${JSON.stringify(session.returnTo)};
+if (returnTo) {
+  const link = document.querySelector('#studio-return');
+  link.href = returnTo;
+  link.hidden = false;
+}
 const values = new URLSearchParams(location.hash.slice(1));
 history.replaceState(null, '', '/callback');
 fetch('/token', {
@@ -169,6 +188,14 @@ fetch('/token', {
 }).then(response => {
   if (!response.ok) throw new Error('Sign-in was not accepted. Return to Studio and retry.');
   document.querySelector('p').textContent = 'Signed in. Return to AEM Studio. No content has been uploaded.';
+  if (returnTo) {
+    try {
+      window.opener?.postMessage({ type: 'aem-studio-da-auth-complete' }, new URL(returnTo).origin);
+      window.opener?.focus();
+    } catch {}
+    window.close();
+    setTimeout(() => location.replace(returnTo), 400);
+  }
 }).catch(() => {
   document.querySelector('p').textContent = 'Sign-in could not finish. Return to Studio and retry.';
 });

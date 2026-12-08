@@ -415,11 +415,11 @@ export default class StudioChanges {
     };
   }
 
-  async signInContent() {
+  async signInContent(options) {
     if (this.publishing) {
       throw fail(409, 'Wait for publishing to finish before signing in.');
     }
-    return this.auth.start();
+    return this.auth.start(options);
   }
 
   async diff(target, file) {
@@ -432,19 +432,26 @@ export default class StudioChanges {
     }
     const directory = target === 'code' ? this.directory : path.join(this.directory, 'content');
     let before = '';
+    let beforeState = 'unavailable';
     if (target === 'code') {
       before = await this.command(directory, ['show', `HEAD:${file}`], true) || '';
     } else if (state.mode === 'http') {
       const reviewed = this.contentReview?.revision === state.revision
         ? this.contentReview.files.find((entry) => entry.path === file) : null;
       before = reviewed?.before?.toString('utf8') || '';
+      beforeState = 'unreviewed';
+      if (reviewed) {
+        beforeState = reviewed.before ? 'present' : 'missing';
+      }
     } else if (state.baseline) {
       try {
         before = Buffer.from((await git.readBlob({
           fs, dir: directory, oid: state.baseline, filepath: file,
         })).blob).toString('utf8');
+        beforeState = 'present';
       } catch {
         before = '';
+        beforeState = 'missing';
       }
     }
     const local = await this.local(directory, file);
@@ -460,7 +467,13 @@ export default class StudioChanges {
       }
     }
     return {
-      path: file, before, after, baseline,
+      path: file,
+      before,
+      after,
+      baseline,
+      ...(target === 'content' ? {
+        beforeState, afterState: local ? 'present' : 'missing',
+      } : {}),
     };
   }
 

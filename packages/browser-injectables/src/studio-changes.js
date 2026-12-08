@@ -9,6 +9,7 @@
  * OF ANY KIND, either express or implied. See the License for the specific language
  * governing permissions and limitations under the License.
  */
+import { createContentComparison } from './studio-comparison.js';
 
 function fileTree(files, renderFile, expanded, target) {
   const root = { folders: new Map(), files: [] };
@@ -73,6 +74,7 @@ export function initChanges(studio) {
   const message = panel.querySelector('#changes-message');
   const messageLabel = message.closest('label') || message;
   messageLabel.remove();
+  const comparison = createContentComparison(studio);
   const expanded = new Map();
   const tabs = document.createElement('div');
   tabs.className = 'changes-tabs';
@@ -86,6 +88,7 @@ export function initChanges(studio) {
   let authentication = {};
   let authBusy = false;
   let authTimer;
+  let authWindow;
 
   const selectTab = (target) => {
     activeTab = target;
@@ -179,13 +182,32 @@ export function initChanges(studio) {
       if (authBusy) {
         return;
       }
+      if (!waiting) {
+        authWindow = window.open('about:blank', '_blank', 'popup,width=600,height=760');
+        if (authWindow) {
+          authWindow.document.title = 'Adobe sign-in';
+          authWindow.document.body.textContent = 'Opening Adobe sign-in…';
+        }
+      }
       authBusy = true;
       renderAuth();
       updateDraft();
       try {
         const action = waiting ? '/cancel' : '';
-        authentication = await studio.mutate(`${studio.route}/changes/content/auth${action}`, 'POST', {});
+        authentication = await studio.mutate(
+          `${studio.route}/changes/content/auth${action}`,
+          'POST',
+          waiting ? {} : { openBrowser: !authWindow, page: studio.pagePath || '/' },
+        );
+        if (!waiting && authWindow && authentication.state === 'waiting' && authentication.loginUrl) {
+          authWindow.location.replace(authentication.loginUrl);
+        } else {
+          authWindow?.close();
+          authWindow = null;
+        }
       } catch (error) {
+        authWindow?.close();
+        authWindow = null;
         studio.message(error.message, true);
       } finally {
         authBusy = false;
@@ -211,6 +233,8 @@ export function initChanges(studio) {
   const pollAuth = () => {
     clearTimeout(authTimer);
     if (authentication.state !== 'waiting') {
+      authWindow?.close();
+      authWindow = null;
       return;
     }
     authTimer = setTimeout(async () => {
@@ -279,6 +303,7 @@ export function initChanges(studio) {
         paths, revision: group.revision,
       });
       studio.message(result.message);
+      comparison?.refresh();
     } catch (error) {
       studio.message(error.message, true);
     } finally {
@@ -289,6 +314,14 @@ export function initChanges(studio) {
   };
   const showDiff = async (target, file) => {
     diffGeneration += 1;
+    if (target === 'content' && comparison) {
+      if (diff.open) {
+        diff.close();
+      }
+      await comparison.show(file);
+      return;
+    }
+    comparison?.close(false);
     const current = diffGeneration;
     const close = document.createElement('button');
     close.type = 'button';
@@ -522,13 +555,30 @@ export function initChanges(studio) {
     diff.hidden = true;
   });
   refreshButton.addEventListener('click', refresh);
+  window.addEventListener('message', (event) => {
+    if (event.origin === 'http://localhost:9898' && event.source === authWindow
+      && event.data?.type === 'aem-studio-da-auth-complete') {
+      authWindow = null;
+      window.focus();
+      refresh();
+    }
+  });
   studio.on('tab', (name) => {
     if (name === 'changes') {
       refreshIfVisible();
     }
   });
   studio.on('change', updateDraft);
-  studio.on('saved', refreshIfVisible);
-  studio.on('page', refreshIfVisible);
-  studio.on('project-changed', refreshIfVisible);
+  studio.on('saved', () => {
+    refreshIfVisible();
+    comparison?.refresh();
+  });
+  studio.on('page', () => {
+    comparison?.close(false);
+    refreshIfVisible();
+  });
+  studio.on('project-changed', () => {
+    refreshIfVisible();
+    comparison?.refresh();
+  });
 }
