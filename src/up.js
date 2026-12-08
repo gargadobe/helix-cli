@@ -26,7 +26,7 @@ export default function up() {
         .option('open', {
           describe: 'Open a browser window at specified path',
           type: 'string',
-          default: '/',
+          defaultDescription: '/ (Studio when --studio is enabled)',
         })
         .option('no-open', {
           // negation of the open option (resets open default)
@@ -42,6 +42,16 @@ export default function up() {
         })
         .option('studio', {
           describe: 'Enable the local content Studio (loopback addresses only)',
+          type: 'boolean',
+          default: false,
+        })
+        .option('new', {
+          describe: 'Create a new EDS project and open Studio (requires --studio; default folder: my-aem-site)',
+          type: 'string',
+        })
+        .option('import-content', {
+          alias: 'importContent',
+          describe: 'Import missing sitemap pages into content/ without overwriting local edits (requires --studio)',
           type: 'boolean',
           default: false,
         })
@@ -156,11 +166,14 @@ export default function up() {
         .withBindAddr(argv.addr)
         // only open  browser window when executable is `aem`
         // this prevents the window to be opened during integration tests
-        .withOpen(path.basename(argv.$0) === 'aem' ? argv.open : false)
+        .withOpen(path.basename(argv.$0) === 'aem'
+          ? argv.open ?? (argv.studio ? '/.aem/cli/studio?path=/' : '/')
+          : false)
         .withTLS(argv.tlsKey, argv.tlsCert)
         .withLiveReload(argv.livereload)
         .withForwardBrowserLogs(argv.forwardBrowserLogs)
-        .withSiteToken(argv.siteToken || await getSiteTokenFromFile())
+        .withSiteToken(argv.siteToken
+          || (argv.new === undefined ? await getSiteTokenFromFile() : null))
         .withUrl(argv.url)
         .withPrintIndex(argv.printIndex)
         .withAllowInsecure(argv.allowInsecure)
@@ -171,6 +184,8 @@ export default function up() {
         .withHtmlMount(argv.htmlMount)
         .withPreferPlainHtml(argv.preferPlainHtml)
         .withStudio(argv.studio)
+        .withNew(argv.new)
+        .withImportContent(argv.importContent)
         .withLocal(argv.local)
         .run();
     },

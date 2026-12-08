@@ -45,8 +45,9 @@ const tokenFilePath = path.join(hlxFolder, tokenFileName);
  * Checks if the .hlx file is ignored by git and adds it to the .gitignore file if necessary.
  *
  * @param {string} siteToken
+ * @param {string} directory project directory
  */
-export async function saveSiteTokenToFile(siteToken) {
+export async function saveSiteTokenToFile(siteToken, directory = process.cwd()) {
   if (!siteToken) {
     return;
   }
@@ -71,13 +72,15 @@ export async function saveSiteTokenToFile(siteToken) {
     return;
   }
 
-  await fs.mkdir(hlxFolder, { recursive: true });
+  const file = path.resolve(directory, tokenFilePath);
+  await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
 
   try {
-    await fs.writeFile(tokenFilePath, JSON.stringify({ siteToken }, null, 2), 'utf8');
+    await fs.writeFile(file, JSON.stringify({ siteToken }, null, 2), { encoding: 'utf8', mode: 0o600 });
+    await fs.chmod(file, 0o600);
   } finally {
-    if (!(await GitUtils.isIgnored(process.cwd(), tokenFilePath))) {
-      await fs.appendFile('.gitignore', `${os.EOL}${tokenFileName}${os.EOL}`, 'utf8');
+    if (!(await GitUtils.isIgnored(directory, tokenFilePath))) {
+      await fs.appendFile(path.resolve(directory, '.gitignore'), `${os.EOL}${tokenFileName}${os.EOL}`, 'utf8');
       process.stdout.write(chalk`
 {redBright Warning:} Added your {cyan '.hlx-token'} file to .gitignore, because it now contains your token.
 Please make sure the token is not stored in the git repository.
@@ -86,19 +89,19 @@ Please make sure the token is not stored in the git repository.
   }
 }
 
-export async function getSiteTokenFromFile() {
-  if (!(await fse.pathExists(tokenFilePath))) {
+export async function getSiteTokenFromFile(directory = process.cwd()) {
+  const file = path.resolve(directory, tokenFilePath);
+  if (!(await fse.pathExists(file))) {
     return null;
   }
 
   try {
-    const tokenInfo = JSON.parse(await fs.readFile(tokenFilePath, 'utf8'));
+    const tokenInfo = JSON.parse(await fs.readFile(file, 'utf8'));
     return tokenInfo.siteToken;
-  } catch (e) {
+  } catch {
     process.stdout.write(chalk`
 {redBright Error:} The site token could not be read from the {cyan '.hlx-token'} file.
 `);
-    process.stdout.write(`${e.stack}\n`);
   }
 
   return null;

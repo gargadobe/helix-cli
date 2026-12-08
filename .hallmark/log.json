@@ -1,5 +1,15 @@
 [
   {
+    "date": "2026-12-07",
+    "scope": "Studio application",
+    "macrostructure": "Workbench",
+    "theme": "Preserved Spectrum-inspired system",
+    "nav": "N3 Side rail",
+    "footer": "none (application workspace)",
+    "enrichment": "none",
+    "brief": "Production-quality local EDS authoring: clear context, recoverable states and accessible controls"
+  },
+  {
     "date": "2026-12-04",
     "macrostructure": "Narrative Workflow",
     "theme": "Cobalt",

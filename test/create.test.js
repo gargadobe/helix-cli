@@ -64,7 +64,7 @@ describe('aem create', () => {
     const manifest = JSON.parse(await fs.readFile(path.join(target, 'package.json'), 'utf8'));
     assert.equal(manifest.name, 'my-site');
     assert.equal(manifest.scripts.lint, 'eslint .');
-    assert.match(manifest.scripts.studio, /aem up --local --studio/);
+    assert.equal(manifest.scripts.studio, 'aem up --studio');
     assert.equal(manifest.scripts.dev, 'aem up --local');
     assert.match(manifest.devDependencies['@adobe/aem-cli'], /^file:/);
     assert.equal(await fs.readFile(path.join(target, 'LICENSE'), 'utf8'), 'template');

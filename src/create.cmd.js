@@ -16,6 +16,7 @@ import { promisify } from 'util';
 import { execFile } from 'child_process';
 import { AbstractCommand } from './abstract.cmd.js';
 import pkgJson from './package.cjs';
+import { CONTENT_DIR } from './content/content-shared.js';
 
 const exec = promisify(execFile);
 export const BOILERPLATE_REF = '9a904130e124feebeee199f35eddb8fc8931488e';
@@ -55,7 +56,7 @@ export default class CreateCommand extends AbstractCommand {
       manifest.scripts = {
         ...manifest.scripts,
         dev: 'aem up --local',
-        studio: 'aem up --local --studio --open "/.aem/cli/studio?path=/"',
+        studio: 'aem up --studio',
       };
       // Link a source checkout while developing the CLI; published releases use npm normally.
       const sourceCheckout = await fs.lstat(path.join(CLI_ROOT, '.git')).then(() => true, () => false);
@@ -69,7 +70,7 @@ export default class CreateCommand extends AbstractCommand {
           throw error;
         }
       });
-      await fs.mkdir(path.join(template, 'content'));
+      await fs.mkdir(path.join(template, CONTENT_DIR));
       const title = escape(path.basename(target));
       const pages = {
         'index.html': `<body><main><div><h1>${title}</h1><p>Your new Edge Delivery Services site. Open Studio to edit this page.</p></div><div><div class="cards"><div><div><h2>Build with blocks</h2><p>Use the Studio block picker to add project and collection blocks.</p></div></div></div></div></main></body>`,
@@ -77,12 +78,15 @@ export default class CreateCommand extends AbstractCommand {
         'nav.html': `<body><main><div><p><a href="/">${title}</a></p></div><div><ul><li><a href="/">Home</a></li><li><a href="/about">About</a></li></ul></div><div></div></main></body>`,
         'footer.html': `<body><main><div><p>${title} - built with Edge Delivery Services.</p></div></main></body>`,
       };
-      await Promise.all(Object.entries(pages).map(([file, html]) => fs.writeFile(path.join(template, 'content', file), `${html}\n`)));
+      await Promise.all(Object.entries(pages).map(([file, html]) => fs.writeFile(path.join(template, CONTENT_DIR, file), `${html}\n`)));
       await fs.appendFile(path.join(template, '.gitignore'), '\n.env\n.env.*\n');
-      await fs.appendFile(path.join(template, '.hlxignore'), '\ncontent/**\n');
+      await fs.appendFile(path.join(template, '.hlxignore'), `\n${CONTENT_DIR}/**\n`);
       const intro = `# ${name}\n\nCreated from adobe/aem-boilerplate at ${BOILERPLATE_REF}.\n\n`
-        + '## Local development\n\n```sh\nnpm install\nnpm run studio\n```\n\n'
-        + 'Edit local pages in `content/`. `npm run dev` opens the site without Studio.\n'
+        + '## Local development\n\nWith the CLI that created this project available as `aem`:\n\n'
+        + '```sh\naem up --studio\n```\n\n'
+        + `Edit local pages in \`${CONTENT_DIR}/\`. No dependency install is needed to start Studio.\n`
+        + 'For npm scripts and development tools, run `npm install`, then `npm run studio`.\n'
+        + '`npm run dev` opens the site without Studio.\n'
         + 'No GitHub repository, authoring connection or published site is created automatically.\n'
         + 'After connecting GitHub and EDS, use `aem up` without `--local` for the normal origin proxy.\n\n';
       await fs.writeFile(path.join(template, 'README.md'), `${intro}${await fs.readFile(path.join(template, 'README.md'), 'utf8')}`);
@@ -94,7 +98,8 @@ export default class CreateCommand extends AbstractCommand {
       )));
       await exec('git', ['init', '--quiet', '--initial-branch=main', target]);
       this.log.info(`Created EDS project in ${target}`);
-      this.log.info(`Next: cd ${JSON.stringify(target)}, then npm install and npm run studio.`);
+      this.log.info(`Open Studio: cd ${JSON.stringify(target)} && aem up --studio`);
+      this.log.info('For npm scripts and development tools, run npm install first.');
       return target;
     } finally {
       await fs.rm(temporary, { recursive: true, force: true });

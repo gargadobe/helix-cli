@@ -40,6 +40,16 @@ describe('Local content Studio browser', () => {
     editor.dispatchEvent(new Event('input'));
   }
 
+  async function answerDialog(accept) {
+    await waitFor(() => doc.querySelector('dialog').open);
+    const dialog = doc.querySelector('dialog');
+    const closed = new Promise((resolve) => {
+      dialog.addEventListener('close', resolve, { once: true });
+    });
+    dialog.querySelector(accept ? '[value="confirm"]' : '[type="button"]').click();
+    await closed;
+  }
+
   beforeEach(async () => {
     frame = document.createElement('iframe');
     document.body.append(frame);
@@ -53,6 +63,115 @@ describe('Local content Studio browser', () => {
 
   afterEach(() => {
     frame.remove();
+  });
+
+  it('shows real project context and a recoverable empty search with accurate counts', async () => {
+    assert.equal(doc.querySelector('#project-name').textContent, 'Craft <studio>');
+    assert.isNull(doc.querySelector('#project-name studio'));
+    await waitFor(() => doc.querySelector('#page-count').textContent === '1');
+    const input = doc.querySelector('#page-search');
+    input.value = 'no-such-page';
+    input.dispatchEvent(new Event('input'));
+    assert.include(doc.querySelector('#page-list').textContent, 'No matching pages');
+    assert.equal(doc.querySelector('#page-summary').textContent, '0 of 1 pages');
+    doc.querySelector('#page-list .empty button').click();
+    assert.equal(input.value, '');
+    assert.include(doc.querySelector('#page-list').textContent, 'Home');
+    assert.equal(doc.querySelector('#page-summary').textContent, '1 local page in content/');
+  });
+
+  it('preserves a draft through an offline save and clears the persistent error on recovery', async () => {
+    edit('Draft survives the server going offline');
+    frame.contentWindow.offline = true;
+    doc.querySelector('#save').click();
+    await waitFor(() => !doc.querySelector('#workspace-notice').hidden);
+    assert.include(doc.querySelector('#notice-message').textContent, 'Keep this window open');
+    assert.equal(editor.querySelector('p').textContent, 'Draft survives the server going offline');
+    assert.include(doc.querySelector('#state').textContent, 'Unsaved');
+    frame.contentWindow.offline = false;
+    doc.querySelector('#save').click();
+    await waitFor(() => doc.querySelector('#state').textContent === 'Saved locally');
+    assert.include(frame.contentWindow.model.html, 'Draft survives the server going offline');
+    assert.isTrue(doc.querySelector('#workspace-notice').hidden);
+  });
+
+  it('explains unreadable server responses without discarding edited content', async () => {
+    edit('Keep this draft too');
+    frame.contentWindow.unreadableResponse = true;
+    doc.querySelector('#save').click();
+    await waitFor(() => !doc.querySelector('#workspace-notice').hidden);
+    assert.include(doc.querySelector('#notice-message').textContent, 'unreadable response');
+    assert.equal(editor.querySelector('p').textContent, 'Keep this draft too');
+    doc.querySelector('#dismiss-notice').click();
+    assert.isTrue(doc.querySelector('#workspace-notice').hidden);
+    assert.isFalse(doc.querySelector('#save').disabled);
+  });
+
+  it('renews an expired Studio session after restart without reloading unsaved content', async () => {
+    edit('Save my draft after a server restart');
+    frame.contentWindow.requireToken = 'renewed-session';
+    frame.contentWindow.sessionToken = 'renewed-session';
+    doc.querySelector('#save').click();
+    await waitFor(() => doc.querySelector('#state').textContent === 'Saved locally');
+    assert.include(frame.contentWindow.model.html, 'Save my draft after a server restart');
+    assert.equal(frame.contentWindow.savedToken, 'renewed-session');
+    assert.equal(frame.contentWindow.sessionRequests, 2);
+  });
+
+  it('keeps the newest page catalog when an earlier refresh finishes late', async () => {
+    frame.contentWindow.holdNextPageList = true;
+    doc.querySelector('#page-refresh').click();
+    await waitFor(() => frame.contentWindow.releasePageList);
+    frame.contentWindow.pages.push({ path: '/newer-page', title: 'Newest page' });
+    edit('Refresh catalog after save');
+    doc.querySelector('#save').click();
+    await waitFor(() => doc.querySelector('#page-list').textContent.includes('Newest page'));
+    frame.contentWindow.releasePageList();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 30);
+    });
+    assert.include(doc.querySelector('#page-list').textContent, 'Newest page');
+    assert.equal(doc.querySelector('#page-count').textContent, '2');
+  });
+
+  it('adds a link to the original selection after the in-app dialog returns focus', async () => {
+    const range = editor.ownerDocument.createRange();
+    range.selectNodeContents(editor.querySelector('p'));
+    const selection = editor.ownerDocument.defaultView.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    doc.querySelector('[data-command="createLink"]').click();
+    await waitFor(() => doc.querySelector('dialog').open);
+    assert.equal(doc.querySelector('dialog h2').textContent, 'Add a link');
+    doc.querySelector('dialog input').value = '/about';
+    await answerDialog(true);
+    await waitFor(() => editor.querySelector('a'));
+    assert.equal(editor.querySelector('a').getAttribute('href'), '/about');
+    assert.equal(editor.querySelector('a').textContent, 'Original');
+  });
+
+  it('shows keyboard tooltips immediately and dismisses them with Escape', async () => {
+    const button = doc.querySelector('#reload');
+    button.focus();
+    await waitFor(() => !doc.querySelector('[role="tooltip"]').hidden);
+    assert.equal(doc.querySelector('[role="tooltip"]').textContent, 'Reload from disk');
+    assert.equal(button.getAttribute('aria-describedby'), 'studio-tooltip');
+    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.isTrue(doc.querySelector('[role="tooltip"]').hidden);
+    assert.isNull(button.getAttribute('aria-describedby'));
+  });
+
+  it('rejects executable link protocols without changing the document', async () => {
+    doc.querySelector('[data-command="createLink"]').click();
+    await waitFor(() => doc.querySelector('dialog').open);
+    // eslint-disable-next-line no-script-url -- Deliberate protocol rejection case.
+    doc.querySelector('dialog input').value = 'javascript:alert(1)';
+    await answerDialog(true);
+    await waitFor(() => !doc.querySelector('#workspace-notice').hidden);
+    assert.include(doc.querySelector('#notice-message').textContent, 'Use a page path');
+    assert.isNull(editor.querySelector('a'));
+    assert.equal(editor.querySelector('p').textContent, 'Original');
+    assert.isTrue(doc.querySelector('#save').disabled);
   });
 
   it('loads Blocks UI explicitly and installs and inserts its own sample source', async () => {
@@ -126,10 +245,17 @@ describe('Local content Studio browser', () => {
     await waitFor(() => doc.querySelector('#status').textContent.includes('file changed'));
     assert.equal(editor.querySelector('p').textContent, 'Unsaved edit');
     assert.isFalse(doc.querySelector('#save').disabled);
+    doc.querySelector('#reload').focus();
     doc.querySelector('#reload').click();
+    await waitFor(() => doc.querySelector('dialog').open);
+    assert.equal(doc.activeElement.textContent, 'Cancel');
+    frame.contentWindow.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true }));
+    assert.equal(frame.contentWindow.model.revision, 'external');
+    await answerDialog(false);
     assert.equal(editor.querySelector('p').textContent, 'Unsaved edit');
-    frame.contentWindow.discard = true;
+    assert.equal(doc.activeElement.id, 'reload');
     doc.querySelector('#reload').click();
+    await answerDialog(true);
     await waitFor(() => doc.querySelector('#document').contentDocument.body.textContent === 'IDE edit');
     assert.isTrue(doc.querySelector('#save').disabled);
   });
@@ -262,8 +388,8 @@ describe('Local content Studio browser', () => {
 
   it('clears the editor after deleting its last page instead of allowing stale saves', async () => {
     await waitFor(() => doc.querySelector('#page-list .row-action'));
-    frame.contentWindow.discard = true;
     doc.querySelector('#page-list .row-action').click();
+    await answerDialog(true);
     await waitFor(() => frame.contentWindow.deleted && doc.querySelector('#state').textContent === 'No page');
     assert.isTrue(doc.querySelector('#save').disabled);
     assert.isTrue(doc.querySelector('#reload').disabled);
@@ -275,6 +401,10 @@ describe('Local content Studio browser', () => {
     doc.querySelector('#tab-pages').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     assert.equal(doc.activeElement.id, 'tab-outline');
     assert.equal(doc.querySelector('#tab-outline').getAttribute('aria-selected'), 'true');
+    doc.querySelector('#tab-outline').dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    assert.equal(doc.activeElement.id, 'tab-ai');
+    doc.querySelector('#tab-ai').dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    assert.equal(doc.activeElement.id, 'tab-pages');
     edit('Keyboard save');
     editor.ownerDocument.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true }));
     await waitFor(() => doc.querySelector('#save').disabled);

@@ -4,5 +4,13 @@
   "framework": "vanilla HTML, CSS and JavaScript",
   "productSystem": "Preserve Spectrum-inspired Studio palette and controls in packages/browser-injectables/src/studio.css:13-35",
   "motion": "No motion dependency; restrained opacity transitions",
-  "presentation": "Self-hosted Space Grotesk and IBM Plex Sans, cool Cobalt tokens, offline assets"
+  "presentation": "Self-hosted Space Grotesk and IBM Plex Sans, cool Cobalt tokens, offline assets",
+  "studio": {
+    "scope": "In-place Studio workbench refinement",
+    "framework": "Existing browser ES modules and server-rendered HTML",
+    "system": "Preserved Spectrum-inspired palette, Adobe/system font stack and scoped studio.css tokens",
+    "layout": "Workbench with labelled side rail and existing persistent resizable panes",
+    "motion": "No new dependencies; restrained button feedback and reduced-motion support",
+    "verification": "Three-engine authoring and recovery, mobile widths, pane limits and sampled text contrast"
+  }
 }

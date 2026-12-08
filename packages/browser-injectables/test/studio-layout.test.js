@@ -84,4 +84,43 @@ describe('Studio resizable workspace', () => {
     dispose = initLayout(workspace);
     assert.equal(workspace.querySelector('[data-resize="sidebar"]').getAttribute('aria-valuenow'), '300');
   });
+
+  it('keeps block actions and preview controls inside narrow panels', async () => {
+    const frame = document.createElement('iframe');
+    const loaded = new Promise((resolve) => {
+      frame.onload = resolve;
+    });
+    frame.srcdoc = `<link rel="stylesheet" href="${new URL('../src/studio.css', import.meta.url)}">
+      <body class="studio"><header class="topbar"></header><main class="workspace-shell">
+      <div class="workspace" style="--studio-sidebar:200px;--studio-editor:796px">
+      <nav class="rail"></nav><aside class="sidebar"><section role="tabpanel">
+      <div class="segmented" id="block-filter"><button>All</button><button>Project</button>
+      <button>Collection</button><button>Blocks UI</button></div>
+      <ul class="cards"><li class="card"><div class="card-head"><strong>A very long reusable block name</strong>
+      <span class="badge project">Project</span></div><div class="card-foot"><span class="meta">12 pages</span>
+      <div class="card-tools"><button class="icon-button">A</button><button class="icon-button">B</button>
+      <button class="with-text primary small">Insert</button></div></div></li></ul></section></aside>
+      <section class="pane"></section><section class="pane"><div class="pane-heading"><h2>Preview</h2>
+      <div class="segmented icons"><button>D</button><button>T</button><button>M</button></div>
+      <button class="icon-button">R</button><a class="icon-button">O</a></div></section>
+      </div></main></body>`;
+    document.body.append(frame);
+    try {
+      await loaded;
+      for (const width of [320, 1280]) {
+        frame.style.width = `${width}px`;
+        // eslint-disable-next-line no-await-in-loop -- Each viewport needs a layout pass.
+        await new Promise((resolve) => {
+          frame.contentWindow.requestAnimationFrame(resolve);
+        });
+        const doc = frame.contentDocument;
+        assert.isAtMost(doc.documentElement.scrollWidth, frame.contentWindow.innerWidth + 1);
+        for (const element of doc.querySelectorAll('[role="tabpanel"], .card, .pane-heading')) {
+          assert.isAtMost(element.scrollWidth, element.clientWidth + 1, `${width}: ${element.className}`);
+        }
+      }
+    } finally {
+      frame.remove();
+    }
+  });
 });

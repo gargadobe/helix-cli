@@ -12,11 +12,12 @@
 /* global DOMParser */
 import { isBlock, isSection } from './studio-model.js';
 import { initBlockPicker } from './studio-blocks.js';
-import { hydrateIcons } from './studio-icons.js';
+import { hydrateIcons, initTooltips } from './studio-icons.js';
 import { initOutline } from './studio-outline.js';
 import { initPages } from './studio-pages.js';
 import { initLayout } from './studio-layout.js';
 import { initAgentWorkspace } from './studio-agents.js';
+import { createDialog } from './studio-dialog.js';
 
 const route = '/.aem/cli/studio';
 const $ = (selector) => document.querySelector(selector);
@@ -29,6 +30,7 @@ const previewFrame = $('#preview');
 const status = $('#status');
 const stateBadge = $('#state');
 const events = new EventTarget();
+const dialog = createDialog();
 const MARK = 'data-studio-selected';
 let pagePath;
 let revision;
@@ -43,22 +45,37 @@ let selected = null;
 let undoStack = [];
 let changeTimer;
 let toastTimer;
+let busyLabel = 'Working…';
 
 const emit = (type, detail) => events.dispatchEvent(new CustomEvent(type, { detail }));
 
 function message(text, error = false) {
+  const notice = $('#workspace-notice');
+  if (notice) {
+    notice.hidden = !error || !text;
+    $('#notice-message').textContent = error ? text : '';
+  }
   status.textContent = text;
   status.classList.toggle('error', error);
-  status.hidden = !text;
+  status.hidden = !text || (error && !!notice);
   clearTimeout(toastTimer);
-  if (text) {
+  if (text && !error) {
     toastTimer = setTimeout(() => {
       status.hidden = true;
-    }, error ? 8000 : 3500);
+    }, 3500);
   }
 }
 
 function showState() {
+  const documentPath = $('#document-path');
+  if (documentPath) {
+    documentPath.textContent = pagePath || 'No page open';
+    documentPath.title = pagePath || '';
+  }
+  const previewState = $('#preview-state');
+  if (previewState) {
+    previewState.textContent = dirty ? 'Save changes to update preview' : 'Saved content · local code';
+  }
   const agentPage = $('#agent-page');
   if (agentPage) {
     agentPage.textContent = pagePath || 'No page open';
@@ -75,12 +92,13 @@ function showState() {
   }
   stateBadge.dataset.state = state;
   stateBadge.textContent = {
-    empty: 'No page', dirty: 'Unsaved', saved: 'Saved locally', busy: 'Working…',
+    empty: 'No page', dirty: 'Unsaved changes', saved: 'Saved locally', busy: busyLabel,
   }[state];
 }
 
-function setBusy(value) {
+function setBusy(value, label = 'Working…') {
   busy = value;
+  busyLabel = label;
   saveButton.disabled = value || !dirty;
   reloadButton.disabled = value || !pagePath;
   documentFrame.setAttribute('aria-busy', String(value));
@@ -101,25 +119,48 @@ function setBusy(value) {
 }
 
 async function request(url, options) {
-  const response = await fetch(url, options);
-  const body = await response.json();
+  let response;
+  try {
+    response = await fetch(url, options);
+  } catch {
+    throw new Error('Cannot reach the local server. Keep this window open to preserve unsaved edits, check that aem up is running, and try again.');
+  }
+  let body;
+  try {
+    body = await response.json();
+  } catch {
+    throw new Error('The local server returned an unreadable response. Your edits are still in this window. Check the terminal and try again.');
+  }
   if (!response.ok) {
-    throw new Error(body.message);
+    throw Object.assign(new Error(body?.message || `The request failed (${response.status}). Check the terminal and try again.`), { status: response.status });
   }
   return body;
 }
 
-function mutate(url, method, body) {
-  return request(url, {
+async function mutate(url, method, body) {
+  const send = () => request(url, {
     method,
     headers: { 'Content-Type': 'application/json', 'x-aem-studio-token': token },
     body: JSON.stringify(body || {}),
   });
+  try {
+    return await send();
+  } catch (error) {
+    if (error.status !== 401) {
+      throw error;
+    }
+    ({ token } = await request(`${route}/session`));
+    return send();
+  }
 }
 
-function confirmDiscard() {
-  // eslint-disable-next-line no-alert
-  return !dirty || window.confirm('Discard unsaved local edits?');
+async function confirmDiscard() {
+  return !dirty || dialog.confirm({
+    title: 'Discard unsaved changes?',
+    description: 'Your edits have not been saved to content/. Discard them to open the version on disk, or cancel to keep editing.',
+    confirmLabel: 'Discard changes',
+    danger: true,
+  });
 }
 
 function refreshPreview() {
@@ -226,7 +267,7 @@ async function save() {
   if (busy || !dirty || !editable) {
     return;
   }
-  setBusy(true);
+  setBusy(true, 'Saving…');
   try {
     const copy = source.cloneNode(true);
     const content = copy.querySelector('main') || copy.body;
@@ -254,15 +295,17 @@ async function save() {
 function onShortcut(event) {
   if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 's') {
     event.preventDefault();
-    save();
+    if (!dialog.open) {
+      save();
+    }
   }
 }
 
 async function load(pathname, { force = false } = {}) {
-  if (busy || (!force && !confirmDiscard())) {
+  if (busy || (!force && !(await confirmDiscard())) || busy) {
     return false;
   }
-  setBusy(true);
+  setBusy(true, 'Opening…');
   try {
     const model = await request(`${route}/page?path=${encodeURIComponent(pathname)}`);
     const parsed = new DOMParser().parseFromString(model.html, 'text/html');
@@ -406,7 +449,12 @@ function showTab(name) {
 
 function initChrome() {
   hydrateIcons();
+  initTooltips();
   initLayout();
+  $('#dismiss-notice')?.addEventListener('click', () => {
+    $('#workspace-notice').hidden = true;
+  });
+  $('#refresh-preview')?.addEventListener('click', refreshPreview);
   $('#open-ai')?.addEventListener('click', () => {
     showTab('ai');
     $('#ai-heading')?.focus();
@@ -418,9 +466,12 @@ function initChrome() {
       const step = {
         ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1,
       }[event.key];
-      if (step) {
+      if (step || event.key === 'Home' || event.key === 'End') {
         event.preventDefault();
-        const next = tabs[(index + step + tabs.length) % tabs.length];
+        let next = tabs[(index + (step || 0) + tabs.length) % tabs.length];
+        if (event.key === 'Home' || event.key === 'End') {
+          next = tabs[event.key === 'Home' ? 0 : tabs.length - 1];
+        }
         showTab(next.id.slice(4));
         next.focus();
       }
@@ -450,30 +501,47 @@ function initChrome() {
     editorDocument.execCommand(command, false, value);
     changed();
   };
+  const formatCommand = async (event) => {
+    const button = event.currentTarget;
+    let value;
+    if (button.dataset.command === 'createLink') {
+      const editor = editable;
+      const selection = documentFrame.contentWindow.getSelection();
+      const range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+      value = await dialog.prompt({
+        title: 'Add a link',
+        description: 'Link to a page in this site, a website, an email address, or a phone number.',
+        label: 'Link URL',
+        placeholder: '/about or https://example.com',
+        confirmLabel: 'Add link',
+      });
+      if (editor !== editable || busy) {
+        return;
+      }
+      if (!value) {
+        return;
+      }
+      if (range) {
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      try {
+        if (!['http:', 'https:', 'mailto:', 'tel:'].includes(new URL(value, window.location.origin).protocol)) {
+          throw new Error();
+        }
+      } catch {
+        message('Use a page path, or an http, https, mailto or tel link.', true);
+        return;
+      }
+    }
+    run(button.dataset.command, value);
+  };
   for (const button of document.querySelectorAll('#format-bar [data-command]')) {
     button.dataset.idle = '';
     button.dataset.edit = '';
     // Keep the caret inside the document while using the toolbar.
     button.addEventListener('mousedown', (event) => event.preventDefault());
-    button.addEventListener('click', () => {
-      let value;
-      if (button.dataset.command === 'createLink') {
-        // eslint-disable-next-line no-alert
-        value = window.prompt('Link URL (for example /about or https://example.com)');
-        if (!value) {
-          return;
-        }
-        try {
-          if (!['http:', 'https:', 'mailto:', 'tel:'].includes(new URL(value, window.location.origin).protocol)) {
-            throw new Error();
-          }
-        } catch {
-          message('Use a page path, or an http, https, mailto or tel link.', true);
-          return;
-        }
-      }
-      run(button.dataset.command, value);
-    });
+    button.addEventListener('click', formatCommand);
   }
   const style = $('#format-block');
   if (style) {
@@ -518,6 +586,7 @@ const studio = {
   refreshPreview,
   clear,
   confirmDiscard,
+  confirm: dialog.confirm,
   open: load,
   emit,
   on: (type, listener) => events.addEventListener(type, (event) => listener(event.detail)),
@@ -536,7 +605,12 @@ try {
   initOutline(studio);
   initBlockPicker(studio);
   clear();
-  ({ token } = await request(`${route}/session`));
+  const session = await request(`${route}/session`);
+  ({ token } = session);
+  if ($('#project-name') && session.project?.name) {
+    $('#project-name').textContent = session.project.name;
+    $('#project-name').title = session.project.name;
+  }
   if (!(await load(new URL(window.location).searchParams.get('path') || '/'))) {
     showTab('pages');
   }

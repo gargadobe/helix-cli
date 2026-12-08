@@ -148,9 +148,13 @@ export function initBlockPicker(studio) {
     studio.message(`${installed ? `Installed blocks/${block.name}/. ` : ''}${block.title} inserted. ${note}`);
   });
 
-  const remove = (block) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete blocks/${block.name}/ and its code from this project?`)) {
+  const remove = async (block) => {
+    if (studio.busy || !(await studio.confirm({
+      title: 'Delete this block?',
+      description: `The JavaScript and CSS in blocks/${block.name}/ will be deleted. This cannot be undone in Studio.`,
+      confirmLabel: 'Delete block',
+      danger: true,
+    }))) {
       return;
     }
     run(async () => {

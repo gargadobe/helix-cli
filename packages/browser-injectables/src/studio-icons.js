@@ -84,3 +84,83 @@ export function hydrateIcons(root = document) {
     }
   }
 }
+
+export function initTooltips() {
+  const tooltip = document.createElement('div');
+  tooltip.className = 'studio-tooltip';
+  tooltip.id = 'studio-tooltip';
+  tooltip.setAttribute('role', 'tooltip');
+  tooltip.hidden = true;
+  document.body.append(tooltip);
+  let target;
+  let timer;
+  let previousDescription;
+  const hide = () => {
+    clearTimeout(timer);
+    tooltip.hidden = true;
+    if (target) {
+      if (previousDescription) {
+        target.setAttribute('aria-describedby', previousDescription);
+      } else {
+        target.removeAttribute('aria-describedby');
+      }
+      target = null;
+    }
+  };
+  const show = (element, delay) => {
+    if (element === target) {
+      return;
+    }
+    hide();
+    target = element;
+    previousDescription = element.getAttribute('aria-describedby');
+    timer = setTimeout(() => {
+      if (!element.isConnected) {
+        hide();
+        return;
+      }
+      tooltip.textContent = element.dataset.tip;
+      tooltip.hidden = false;
+      const description = [previousDescription, tooltip.id].filter(Boolean).join(' ');
+      element.setAttribute('aria-describedby', description);
+      const bounds = element.getBoundingClientRect();
+      const left = Math.max(8, Math.min(bounds.left, window.innerWidth - tooltip.offsetWidth - 8));
+      const top = bounds.bottom + tooltip.offsetHeight + 12 < window.innerHeight
+        ? bounds.bottom + 8 : Math.max(8, bounds.top - tooltip.offsetHeight - 8);
+      tooltip.style.left = `${left}px`;
+      tooltip.style.top = `${top}px`;
+    }, delay);
+  };
+  document.addEventListener('pointerover', (event) => {
+    const element = event.target.closest('[data-tip]');
+    if (element) {
+      show(element, 800);
+    }
+  });
+  document.addEventListener('pointerout', (event) => {
+    if (target?.contains(event.target) && !target.contains(event.relatedTarget)) {
+      clearTimeout(timer);
+      timer = setTimeout(hide, 100);
+    }
+  });
+  tooltip.addEventListener('pointerenter', () => clearTimeout(timer));
+  tooltip.addEventListener('pointerleave', hide);
+  document.addEventListener('focusin', (event) => {
+    const element = event.target.closest('[data-tip]');
+    if (element) {
+      hide();
+      show(element, 0);
+    } else {
+      hide();
+    }
+  });
+  document.addEventListener('focusout', hide);
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      hide();
+    }
+  });
+  document.addEventListener('click', hide);
+  window.addEventListener('resize', hide);
+  document.addEventListener('scroll', hide, true);
+}

@@ -18,6 +18,10 @@ import GitUtils from './git-utils.js';
 import pkgJson from './package.cjs';
 import { AbstractServerCommand } from './abstract-server.cmd.js';
 import { checkForUpdates } from './update-check.js';
+import CreateCommand from './create.cmd.js';
+import { CONTENT_DIR } from './content/content-shared.js';
+import importSiteContent, { askSiteSource, readSiteSource } from './content/site-import.js';
+import { getSiteTokenFromFile } from './config/config-utils.js';
 
 export default class UpCommand extends AbstractServerCommand {
   withLocal(value) {
@@ -27,6 +31,16 @@ export default class UpCommand extends AbstractServerCommand {
 
   withStudio(value) {
     this._studio = value;
+    return this;
+  }
+
+  withNew(value) {
+    this._new = value === false ? undefined : value;
+    return this;
+  }
+
+  withImportContent(value) {
+    this._importContent = value;
     return this;
   }
 
@@ -89,8 +103,145 @@ export default class UpCommand extends AbstractServerCommand {
     }
   }
 
+  async initStudio() {
+    if (this._importContent && (!this._studio || this._local || this._new !== undefined)) {
+      throw Error('Use --import-content with --studio on an existing connected project, not with --local or --new.');
+    }
+    if (this._new !== undefined && !this._studio) {
+      throw Error('Use --new with --studio: aem up --studio --new [my-site].');
+    }
+    if (!this._studio) {
+      return;
+    }
+    if (this._bindAddr && !['127.0.0.1', 'localhost', '::1'].includes(this._bindAddr)) {
+      throw Error('Studio requires a loopback bind address. Use --addr 127.0.0.1.');
+    }
+    if (this._new !== undefined) {
+      if (this._originalUrl) {
+        throw Error('--new and --url cannot be used together. New projects start with local content.');
+      }
+      const directory = await new CreateCommand(this.log)
+        .withDirectory(this.directory)
+        .withTarget(this._new || 'my-aem-site')
+        .run();
+      this.withDirectory(directory);
+      this._local = true;
+    } else if (!this._local) {
+      const [runtime, legacyRuntime, head, content] = await Promise.all(
+        ['scripts/aem.js', 'scripts/lib-franklin.js', 'head.html', CONTENT_DIR]
+          .map((file) => fse.pathExists(path.join(this.directory, file))),
+      );
+      if (!runtime && !legacyRuntime && !(head && content)) {
+        throw Error(`This is not an AEM/EDS project: ${this.directory}\n`
+          + 'Run from an existing EDS project, or create one with:\n'
+          + '  aem up --studio --new\n'
+          + '  aem up --studio --new my-site');
+      }
+    }
+    if (!this._local && !this._originalUrl) {
+      this._originalUrl = await readSiteSource(this.directory);
+    }
+    this.log.info(`Studio content directory: ${path.join(this.directory, CONTENT_DIR)}`);
+  }
+
+  async importStudioContent() {
+    if (!this._studio || this._local
+      || (!this._importContent && await fse.pathExists(path.join(this.directory, CONTENT_DIR)))) {
+      return;
+    }
+    const options = {
+      directory: this.directory,
+      source: this._url,
+      log: this.log,
+      siteToken: this._siteToken,
+      allowInsecure: this._allowInsecure,
+    };
+    const load = async (source) => {
+      try {
+        return await importSiteContent({ ...options, source });
+      } catch (error) {
+        if (error.status !== 401) {
+          throw error;
+        }
+        await this.authenticateStudio().catch((loginError) => {
+          throw Object.assign(loginError, { status: 401 });
+        });
+        return importSiteContent({ ...options, source, siteToken: this._siteToken });
+      }
+    };
+    let result;
+    try {
+      result = await load(this._url);
+    } catch (error) {
+      if (error.status === 401 || this._originalUrl
+        || await fse.pathExists(path.join(this.directory, CONTENT_DIR))) {
+        throw Error(`Unable to import site content: ${error.message}`);
+      }
+      this.log.warn(`The inferred content origin is unavailable: ${error.message}`);
+      result = await load(await askSiteSource());
+    }
+    this._url = result.source;
+    this._originalUrl = result.source;
+  }
+
+  async authenticateStudio() {
+    if (!this._project.siteLoginUrl) {
+      throw Error('This site requires authentication, but its EDS org/site could not be determined. Supply its https://main--site--org.aem.page origin with --url.');
+    }
+    const { server } = this._project;
+    const login = `${server.scheme}://localhost:${server.port}/.aem/cli/login`;
+    this.log.info(`Site authentication required. Sign in with Adobe/Okta: ${login}`);
+    let success;
+    let failure;
+    let cancelled;
+    try {
+      await new Promise((resolve, reject) => {
+        success = (token) => {
+          this._siteToken = token;
+          resolve();
+        };
+        failure = reject;
+        cancelled = () => reject(Error('Site authentication cancelled.'));
+        server.once('site-token', success);
+        server.once('site-token-error', failure);
+        this.once('stopped', cancelled);
+        this.emit('authentication-required', login);
+        if (this._open) {
+          this.open('/.aem/cli/login').catch(failure);
+        }
+      });
+    } finally {
+      server.off('site-token', success);
+      server.off('site-token-error', failure);
+      this.off('stopped', cancelled);
+    }
+  }
+
+  async afterStart() {
+    if (!this._studio) {
+      return;
+    }
+    const previous = this._project.proxyUrl;
+    const { server } = this._project;
+    server.studioImportPending = true;
+    try {
+      await this.importStudioContent();
+      if (previous !== this._url) {
+        this._project.withProxyUrl(this._url);
+        await this._project.initHeadHtml();
+        await this._project.initMetadataSheet();
+      }
+    } finally {
+      server.studioImportPending = false;
+    }
+  }
+
   async init() {
     await super.init();
+    await this.initStudio();
+    if (this._studio && !this._siteToken) {
+      this._siteToken = await getSiteTokenFromFile(this.directory);
+    }
     // check for git repository
     try {
       const stat = await fse.lstat(path.resolve(this.directory, '.git'));
@@ -107,9 +258,22 @@ export default class UpCommand extends AbstractServerCommand {
       }
     } catch (e) {
       if (e.code === 'ENOENT') {
+        if (this._studio) {
+          throw Error('This EDS project has no local Git repository. Run git init, then aem up --studio.');
+        }
         throw Error('aem up needs local git repository.');
       }
       throw e;
+    }
+
+    if (this._studio && !this._local && !this._originalUrl
+      && !await GitUtils.getOrigin(this.directory)) {
+      if (await fse.pathExists(path.join(this.directory, CONTENT_DIR))) {
+        this._local = true;
+        this.log.info('No content origin configured. Starting Studio with local content.');
+      } else {
+        this._originalUrl = await askSiteSource();
+      }
     }
 
     // Select a default only when no port was explicitly configured.
@@ -151,7 +315,12 @@ export default class UpCommand extends AbstractServerCommand {
       // Silently ignore errors
     });
 
-    const ref = this._local ? null : await GitUtils.getBranch(this.directory);
+    const ref = this._local ? null : await GitUtils.getBranch(this.directory).catch((error) => {
+      if (this._studio && error.code === 'NotFoundError') {
+        return GitUtils.DEFAULT_BRANCH;
+      }
+      throw error;
+    });
     let gitUrlError;
     if (!this._local) {
       try {
@@ -167,7 +336,9 @@ export default class UpCommand extends AbstractServerCommand {
       }
       this._url = null;
     } else if (!this._gitUrl) {
-      if (gitUrlError) {
+      if (!gitUrlError && this._studio && this._originalUrl && !this._originalUrl.includes('{{')) {
+        this._url = this._originalUrl;
+      } else if (gitUrlError) {
         if (this._originalUrl && !this._originalUrl.includes('{{')) {
           this.log.warn(chalk`Could not parse git remote origin URL: {yellow ${gitUrlError.message}}`);
           this.log.warn(chalk`Continuing with the provided {cyan --url} value.`);
@@ -186,7 +357,9 @@ export default class UpCommand extends AbstractServerCommand {
       await this.initUrl(this._gitUrl, ref);
     }
     this._project.withProxyUrl(this._url);
-    const { site, org } = this._url ? this.extractSiteAndOrg(this._url) : {};
+    const extracted = this._url ? this.extractSiteAndOrg(this._url) : {};
+    const site = extracted.site || (this._studio ? this._gitUrl?.repo : null);
+    const org = extracted.org || (this._studio ? this._gitUrl?.owner : null);
     if (site && org) {
       this._project
         .withSite(site)

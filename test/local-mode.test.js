@@ -14,6 +14,9 @@ import fs from 'fs';
 import path from 'path';
 import git from 'isomorphic-git';
 import esmock from 'esmock';
+import sinon from 'sinon';
+import CreateCommand from '../src/create.cmd.js';
+import GitUtils from '../src/git-utils.js';
 import { createTestRoot } from './utils.js';
 
 describe('Local-first development', () => {
@@ -37,7 +40,118 @@ describe('Local-first development', () => {
 
   afterEach(async () => {
     await command.stop();
+    sinon.restore();
     await fs.promises.rm(root, { recursive: true, force: true });
+  });
+
+  it('starts Studio automatically in local mode and preserves existing content', async () => {
+    const file = path.join(root, 'content/index.html');
+    const original = await fs.promises.readFile(file, 'utf8');
+    await command.withStudio(true).run();
+    const base = `http://127.0.0.1:${command.project.server.port}`;
+    assert.equal(command.project.local, true);
+    assert.match(await (await fetch(`${base}/`)).text(), /Local site/);
+    assert.equal((await fetch(`${base}/.aem/cli/studio/page?path=/`)).status, 200);
+    assert.equal(await fs.promises.readFile(file, 'utf8'), original);
+  });
+
+  ['aem.js', 'lib-franklin.js'].forEach((runtime) => {
+    it(`recognizes an existing EDS project using scripts/${runtime}`, async () => {
+      await fs.promises.unlink(path.join(root, 'head.html'));
+      await fs.promises.mkdir(path.join(root, 'scripts'));
+      await fs.promises.writeFile(path.join(root, 'scripts', runtime), 'export {};');
+      await command.withStudio(true).init();
+      assert.equal(command.project.directory, root);
+      assert.equal(command.project.local, true);
+    });
+  });
+
+  it('preserves the connected preview for an existing EDS remote', async () => {
+    await git.addRemote({
+      fs, dir: root, remote: 'origin', url: 'https://github.com/adobe/existing-site.git',
+    });
+    sinon.stub(GitUtils, 'getBranch').resolves('main');
+    await command.withStudio(true).init();
+    assert.equal(command.project.local, undefined);
+    assert.equal(command.project.proxyUrl, 'https://main--existing-site--adobe.aem.page');
+  });
+
+  [false, true].forEach((studio) => {
+    it(`preserves an explicit content origin ${studio ? 'with' : 'without'} Studio`, async () => {
+      await git.addRemote({
+        fs, dir: root, remote: 'origin', url: 'https://github.com/adobe/existing-site.git',
+      });
+      sinon.stub(GitUtils, 'getBranch').resolves('main');
+      await command.withStudio(studio).withUrl('https://preview.example.com').init();
+      assert.equal(command.project.proxyUrl, 'https://preview.example.com');
+      assert.equal(Boolean(command.project.siteLoginUrl), studio);
+    });
+  });
+
+  [false, true].forEach((existingGit) => {
+    it(`offers --new in a non-EDS directory ${existingGit ? 'with' : 'without'} Git`, async () => {
+      await fs.promises.unlink(path.join(root, 'head.html'));
+      if (!existingGit) {
+        await fs.promises.rm(path.join(root, '.git'), { recursive: true });
+      }
+      await assert.rejects(command.withStudio(true).init(), (error) => {
+        assert.match(error.message, /not an AEM\/EDS project/);
+        assert.match(error.message, /aem up --studio --new/);
+        return true;
+      });
+      assert.equal(command.project, undefined);
+      assert.match(await fs.promises.readFile(path.join(root, 'content/index.html'), 'utf8'), /Local site/);
+    });
+  });
+
+  it('explains how to initialize Git in a recognized EDS directory', async () => {
+    await fs.promises.rm(path.join(root, '.git'), { recursive: true });
+    await assert.rejects(command.withStudio(true).init(), /Run git init, then aem up --studio/);
+  });
+
+  ['', 'custom-site'].forEach((folder) => {
+    it(`creates and serves the ${folder || 'default'} project without an install step`, async () => {
+      const create = sinon.stub(CreateCommand.prototype, 'run').callsFake(async function scaffold() {
+        assert.equal(this.directory, root);
+        const directory = path.resolve(this.directory, this.target);
+        await git.init({ fs, dir: directory, defaultBranch: 'main' });
+        await fs.promises.writeFile(path.join(directory, 'head.html'), '<title>New site</title>');
+        await fs.promises.mkdir(path.join(directory, 'content'));
+        await fs.promises.writeFile(path.join(directory, 'content/index.html'), '<main><div><h1>New site</h1></div></main>');
+        return directory;
+      });
+      await command.withStudio(true).withNew(folder).run();
+      const directory = path.join(root, folder || 'my-aem-site');
+      assert.equal(command.directory, directory);
+      assert.equal(command.project.directory, directory);
+      assert.equal(command.project.local, true);
+      sinon.assert.calledOnce(create);
+      const base = `http://127.0.0.1:${command.project.server.port}`;
+      const response = await fetch(`${base}/.aem/cli/studio/page?path=/`);
+      assert.equal(response.status, 200);
+      assert.match((await response.json()).html, /New site/);
+      assert.match(await (await fetch(`${base}/`)).text(), /New site/);
+      assert.match(await fs.promises.readFile(path.join(root, 'content/index.html'), 'utf8'), /Local site/);
+    });
+  });
+
+  it('refuses to create over an existing directory', async () => {
+    await assert.rejects(command.withStudio(true).withNew('content').init(), /already exists/);
+    assert.match(await fs.promises.readFile(path.join(root, 'content/index.html'), 'utf8'), /Local site/);
+  });
+
+  it('rejects conflicting creation options before scaffolding', async () => {
+    const create = sinon.spy(CreateCommand.prototype, 'run');
+    await assert.rejects(command.withNew('').init(), /Use --new with --studio/);
+    await assert.rejects(command.withStudio(true).withUrl('https://example.com').init(), /--new and --url/);
+    sinon.assert.notCalled(create);
+  });
+
+  it('rejects non-loopback Studio creation before touching the destination', async () => {
+    const create = sinon.spy(CreateCommand.prototype, 'run');
+    await assert.rejects(command.withStudio(true).withNew('').withBindAddr('*').init(), /loopback/);
+    sinon.assert.notCalled(create);
+    await assert.rejects(fs.promises.stat(path.join(root, 'my-aem-site')), { code: 'ENOENT' });
   });
 
   it('renders local pages, plain fragments and code with no remote or published origin', async () => {

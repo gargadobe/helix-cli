@@ -2,8 +2,10 @@
 <html lang="en"><head><meta charset="utf-8"><title>Studio test fixture</title></head>
 <body>
   <form id="page-form"><input id="page-path"><button>Open</button></form>
-  <button id="save" disabled>Save locally</button><button id="reload">Reload latest</button>
+  <button id="save" disabled>Save locally</button><button id="reload" data-tip="Reload from disk">Reload latest</button>
   <button id="undo" disabled>Undo</button><span id="state"></span>
+  <span id="project-name"></span><code id="document-path"></code><span id="preview-state"></span>
+  <div id="workspace-notice" role="alert" hidden><span id="notice-message"></span><button id="dismiss-notice">Dismiss</button></div>
   <button id="open-ai" aria-controls="panel-ai" aria-expanded="false">Open AI workspace</button>
   <nav role="tablist">
     <button role="tab" id="tab-pages" aria-controls="panel-pages">Pages</button>
@@ -12,11 +14,11 @@
     <button role="tab" id="tab-ai" aria-controls="panel-ai">AI workspace</button>
   </nav>
   <section id="panel-pages">
-    <button id="new-page-toggle">New page</button>
+    <button id="new-page-toggle">New page</button><button id="page-refresh">Refresh pages</button>
     <form id="new-page-form" hidden>
       <input id="new-page-path"><input type="checkbox" id="new-page-copy"><button>Create</button>
     </form>
-    <input id="page-search"><ul id="page-list"></ul>
+    <input id="page-search"><span id="page-count"></span><p id="page-summary"></p><ul id="page-list"></ul>
   </section>
   <section id="panel-outline">
     <button id="add-section">Add section</button><ol id="outline"></ol><div id="inspector" hidden></div>
@@ -36,7 +38,7 @@
       <form id="agent-form"><textarea id="agent-prompt"></textarea><button id="agent-send">Send</button></form>
     </div>
   </section>
-  <div id="format-bar"><button data-command="bold">Bold</button><select id="format-block"><option value="">Text style</option><option value="h2">Heading 2</option></select></div>
+  <div id="format-bar"><button data-command="bold">Bold</button><button data-command="createLink">Add link</button><select id="format-block"><option value="">Text style</option><option value="h2">Heading 2</option></select></div>
   <p id="status"></p><iframe id="document" sandbox="allow-same-origin allow-scripts"></iframe>
   <iframe id="preview"></iframe>
   <script type="module">
@@ -44,7 +46,6 @@
       html: '<!doctype html><html><head><title>Keep title</title><meta name="description" content="Keep metadata"></head><body><main><div><table><tr><th>Hero</th></tr><tr><td><p>Original</p></td></tr></table></div></main></body></html>',
       revision: 'original',
     };
-    window.discard = false;
     window.deleted = false;
     window.agents = [{ id: 'copilot', name: 'GitHub Copilot', command: 'copilot', installed: true, connectable: true },
       { id: 'claude', name: 'Claude Code', command: 'claude', installed: false }];
@@ -56,13 +57,18 @@
     window.blocksUI = [];
     window.blockRequests = [];
     window.pages = [{ path: new URL(location).searchParams.get('path'), title: 'Home', fragment: false }];
-    window.confirm = () => window.discard;
     window.fetch = async (url, options) => {
+      if (window.offline) throw new TypeError('Network unavailable');
+      if (window.unreadableResponse) return { ok: false, status: 502, async json() { throw new SyntaxError('Not JSON'); } };
+      if (options?.method && window.requireToken && options.headers?.['x-aem-studio-token'] !== window.requireToken) {
+        return { ok: false, status: 401, async json() { return { message: 'Missing or invalid Studio session token.' }; } };
+      }
       let body = window.model;
       let ok = true;
       const request = new URL(url, location.origin);
       if (request.pathname.endsWith('/session')) {
-        body = { token: 'session-token' };
+        window.sessionRequests = (window.sessionRequests || 0) + 1;
+        body = { token: window.sessionToken || 'session-token', project: { name: 'Craft <studio>' } };
       } else if (request.pathname.endsWith('/agents')) {
         ok = !window.agentFailure;
         body = ok ? { agents: window.agents } : { message: 'Discovery failed' };
@@ -109,6 +115,13 @@
           body = { path: proposed.path };
         } else {
           body = { pages: window.pages };
+          if (window.holdNextPageList) {
+            window.holdNextPageList = false;
+            const snapshot = structuredClone(body);
+            return new Promise((resolve) => {
+              window.releasePageList = () => resolve({ ok, async json() { return snapshot; } });
+            });
+          }
         }
       } else if (request.searchParams.get('path') === '/missing') {
         ok = false;

@@ -31,7 +31,7 @@ function fail(status, message) {
   throw Object.assign(new Error(message), { status });
 }
 
-const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio.css'];
+const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-dialog.js', 'studio.css'];
 
 const SHELL = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -39,8 +39,9 @@ const SHELL = `<!doctype html>
 <title>AEM Studio</title>
 <link rel="stylesheet" href="${ROUTE}/studio.css">
 <script type="module" src="${ROUTE}/studio.js"></script></head>
-<body class="studio"><header class="topbar">
+<body class="studio"><a class="skip-link" href="#studio-workspace">Skip to workspace</a><header class="topbar">
 <div class="brand"><span class="mark" aria-hidden="true">A</span><strong>AEM Studio</strong></div>
+<div class="project-context"><strong id="project-name">Local project</strong><span>Local workspace</span></div>
 <form id="page-form" class="path-field"><label for="page-path" class="sr-only">Page path</label>
 <span data-icon="pages" aria-hidden="true"></span>
 <input id="page-path" value="/" required spellcheck="false" autocomplete="off">
@@ -52,26 +53,32 @@ const SHELL = `<!doctype html>
 <button type="button" data-view="preview" aria-pressed="false">Preview</button></div>
 <button id="undo" type="button" class="icon-button" data-icon="undo" data-tip="Undo" aria-label="Undo" disabled></button>
 <button id="reload" type="button" class="icon-button" data-icon="refresh" data-tip="Reload from disk" aria-label="Reload from disk"></button>
-<button id="save" type="button" class="primary" data-tip="Save locally (⌘S)" aria-label="Save" disabled>Save</button>
+<button id="save" type="button" class="primary" data-icon="save" data-tip="Save locally (Ctrl / ⌘ S)" aria-label="Save" disabled>Save</button>
 <button id="open-ai" type="button" class="icon-button ai-launcher" data-icon="sparkles" data-tip="AI workspace" aria-label="Open AI workspace" aria-controls="panel-ai" aria-expanded="false"></button></div></header>
+<main class="workspace-shell" id="studio-workspace" tabindex="-1">
+<div id="workspace-notice" class="workspace-notice" role="alert" hidden>
+<div><strong>Action needed</strong><span id="notice-message"></span></div>
+<button id="dismiss-notice" type="button" class="icon-button" data-icon="close" aria-label="Dismiss notification"></button></div>
 <div class="workspace">
 <nav class="rail" role="tablist" aria-label="Studio panels" aria-orientation="vertical">
-<button role="tab" type="button" id="tab-pages" aria-controls="panel-pages" aria-selected="false" tabindex="-1" data-icon="pages" data-tip="Pages" aria-label="Pages"></button>
-<button role="tab" type="button" id="tab-outline" aria-controls="panel-outline" aria-selected="true" data-icon="outline" data-tip="Outline" aria-label="Outline"></button>
-<button role="tab" type="button" id="tab-blocks" aria-controls="panel-blocks" aria-selected="false" tabindex="-1" data-icon="blocks" data-tip="Blocks" aria-label="Blocks"></button>
-<button role="tab" type="button" id="tab-ai" aria-controls="panel-ai" aria-selected="false" tabindex="-1" data-icon="sparkles" data-tip="AI workspace" aria-label="AI workspace"></button></nav>
+<button role="tab" type="button" id="tab-pages" aria-controls="panel-pages" aria-selected="false" tabindex="-1" data-icon="pages" aria-label="Pages"><span aria-hidden="true">Pages</span></button>
+<button role="tab" type="button" id="tab-outline" aria-controls="panel-outline" aria-selected="true" data-icon="outline" aria-label="Outline"><span aria-hidden="true">Outline</span></button>
+<button role="tab" type="button" id="tab-blocks" aria-controls="panel-blocks" aria-selected="false" tabindex="-1" data-icon="blocks" aria-label="Blocks"><span aria-hidden="true">Blocks</span></button>
+<button role="tab" type="button" id="tab-ai" aria-controls="panel-ai" aria-selected="false" tabindex="-1" data-icon="sparkles" aria-label="AI workspace"><span aria-hidden="true">AI</span></button></nav>
 <aside class="sidebar">
 <section role="tabpanel" id="panel-pages" aria-labelledby="tab-pages" hidden>
-<div class="panel-head"><h2>Pages</h2>
+<div class="panel-head"><h2>Pages <span id="page-count" class="count" aria-label="Local page count"></span></h2>
+<button type="button" id="page-refresh" class="icon-button" data-idle data-icon="refresh" data-tip="Refresh pages" aria-label="Refresh pages"></button>
 <button type="button" id="new-page-toggle" class="icon-button" data-icon="add" data-tip="New page" aria-label="New page" aria-expanded="false" aria-controls="new-page-form"></button></div>
 <form id="new-page-form" class="inline-form" hidden>
-<label for="new-page-path" class="sr-only">New page path</label>
+<label for="new-page-path">New page path</label>
 <input id="new-page-path" placeholder="/products/new-page" required spellcheck="false">
 <label class="check"><input id="new-page-copy" type="checkbox"> Copy current page</label>
 <button class="primary">Create</button></form>
 <div class="search"><span data-icon="search" aria-hidden="true"></span>
 <input id="page-search" type="search" placeholder="Search pages" aria-label="Search pages"></div>
-<ul id="page-list" class="list"></ul></section>
+<p id="page-summary" class="hint catalog-summary" role="status">Loading local pages…</p>
+<ul id="page-list" class="list" aria-label="Local pages"></ul></section>
 <section role="tabpanel" id="panel-outline" aria-labelledby="tab-outline">
 <div class="panel-head"><h2>Outline</h2>
 <button id="add-section" type="button" class="icon-button" data-icon="add" data-tip="Add section" aria-label="Add section"></button></div>
@@ -82,7 +89,7 @@ const SHELL = `<!doctype html>
 <button type="button" id="new-block-toggle" class="icon-button" data-icon="add" data-tip="New block" aria-label="New block" aria-expanded="false" aria-controls="new-block-form"></button>
 <button id="block-refresh" type="button" class="icon-button" data-icon="refresh" data-tip="Refresh catalog" aria-label="Refresh catalog"></button></div>
 <form id="new-block-form" class="inline-form" hidden>
-<label for="new-block-name" class="sr-only">New block name</label>
+<label for="new-block-name">New block name</label>
 <input id="new-block-name" placeholder="promo-banner" pattern="[a-z0-9]+(-[a-z0-9]+)*" required spellcheck="false">
 <p class="hint">Creates blocks/&lt;name&gt;/ with starter JS and CSS.</p>
 <button class="primary">Create</button></form>
@@ -119,6 +126,7 @@ const SHELL = `<!doctype html>
 </div></section>
 <div role="separator" tabindex="0" class="resize-handle" data-resize="sidebar" aria-orientation="vertical" aria-label="Resize sidebar" title="Drag or use arrow keys to resize. Double-click to reset."></div></aside>
 <section class="pane" aria-label="Authoring document">
+<div class="pane-heading"><h1>Document</h1><code id="document-path">No page open</code></div>
 <div class="pane-bar" role="toolbar" aria-label="Text formatting" id="format-bar">
 <select id="format-block" aria-label="Text style"><option value="">Text style</option><option value="p">Paragraph</option>
 <option value="h1">Heading 1</option><option value="h2">Heading 2</option><option value="h3">Heading 3</option>
@@ -132,14 +140,16 @@ const SHELL = `<!doctype html>
 <button type="button" class="icon-button" data-command="unlink" data-icon="unlink" data-tip="Remove link" aria-label="Remove link"></button></div>
 <iframe id="document" title="Editable authoring document" sandbox="allow-same-origin allow-scripts"></iframe>
 <div role="separator" tabindex="0" class="resize-handle" data-resize="editor" aria-orientation="vertical" aria-label="Resize editor and preview" title="Drag or use arrow keys to resize. Double-click to reset."></div></section>
-<section class="pane" aria-label="Site preview"><div class="pane-bar"><span class="pane-title">Preview</span>
+<section class="pane" aria-label="Site preview"><div class="pane-heading"><h2 class="pane-title">Preview</h2>
 <div class="segmented icons" role="group" aria-label="Preview width" id="viewport">
 <button type="button" data-width="" aria-pressed="true" data-icon="desktop" data-tip="Desktop" aria-label="Desktop"></button>
 <button type="button" data-width="768" aria-pressed="false" data-icon="tablet" data-tip="Tablet" aria-label="Tablet"></button>
 <button type="button" data-width="390" aria-pressed="false" data-icon="mobile" data-tip="Mobile" aria-label="Mobile"></button></div>
+<button id="refresh-preview" type="button" class="icon-button" data-idle data-edit data-icon="refresh" data-tip="Refresh preview" aria-label="Refresh preview"></button>
 <a id="open-preview" class="icon-button" href="/" target="_blank" rel="noopener" data-icon="external" data-tip="Open in new tab" aria-label="Open in new tab"></a></div>
+<div class="preview-context"><span class="local-indicator" aria-hidden="true"></span><span id="preview-state">Saved content · local code</span></div>
 <div class="stage"><iframe id="preview" title="Rendered site preview" sandbox="allow-scripts allow-same-origin"></iframe></div>
-</section></div>
+</section></div></main>
 <div id="status" class="toast" role="status" aria-live="polite" hidden></div></body></html>`;
 
 export default class ContentStudio {
@@ -313,7 +323,10 @@ export default class ContentStudio {
     for (const name of ASSET_FILES) {
       router.get(`/${name}`, (req, res) => res.sendFile(path.join(ASSETS, name)));
     }
-    router.get('/session', (req, res) => res.json({ token: this.token }));
+    router.get('/session', (req, res) => res.json({
+      token: this.token,
+      project: { name: path.basename(this.project.directory) },
+    }));
     router.get('/agents', asyncHandler(async (req, res) => {
       res.json({ agents: await discoverAgents() });
     }));

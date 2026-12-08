@@ -150,11 +150,14 @@ describe('Local content Studio', () => {
     assert.match(response.headers.get('content-security-policy'), /frame-ancestors 'self'/);
     const html = await response.text();
     assert.match(html, /id="document"[^>]*sandbox="allow-same-origin allow-scripts"/);
-    for (const asset of ['studio.js', 'studio.css', 'studio-model.js', 'studio-blocks.js', 'studio-pages.js', 'studio-outline.js', 'studio-icons.js']) {
+    for (const asset of ['studio.js', 'studio.css', 'studio-model.js', 'studio-blocks.js', 'studio-pages.js', 'studio-outline.js', 'studio-icons.js', 'studio-dialog.js']) {
       // eslint-disable-next-line no-await-in-loop
       const assetResponse = await fetch(`${base}/${asset}`);
       assert.equal(assetResponse.status, 200);
     }
+    const context = await (await fetch(`${base}/session`)).json();
+    assert.equal(context.project.name, path.basename(root));
+    assert.equal(JSON.stringify(context).includes(root), false);
     assert.equal(await (await fetch(base.replace('/.aem/cli/studio', '/about'))).text(), 'normal proxy');
   });
 

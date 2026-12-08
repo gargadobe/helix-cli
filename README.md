@@ -59,33 +59,92 @@ at the specific location. Disable with `--no-open'.`
 
 ### experimental local content Studio
 
-This hackathon checkout adds a local-first project workflow. From the CLI checkout:
+This hackathon checkout adds a local-first project workflow. With this checkout's
+CLI linked as `aem`, open an existing EDS project with:
 
 ```bash
-npm ci
-node index.js create ../my-site
-cd ../my-site
-npm install
-npm run studio
+cd /path/to/my-site
+aem up --studio
 ```
 
-`create` downloads a pinned official Adobe boilerplate, initializes a local Git
-repository, and adds starter pages, navigation, and footer under `content/`. It
-refuses an existing destination. No remote repository or authoring connection is
-created. With this checkout linked as `aem`, the equivalent command is
-`aem create my-site`. These experimental commands are not promised in the
-published CLI release.
+Studio opens in the browser by default. It keeps a configured EDS content origin
+for connected preview; projects with local content but no origin use local mode.
+Use `--local` to force local-only rendering, `--no-open` to stay in the terminal,
+or `--open '/.aem/cli/studio?path=/products'` to open a particular page.
 
-For an existing local project:
+If the directory is not an AEM/EDS project, the command explains how to open an
+existing project or create one. To create and immediately open a new project:
 
 ```bash
-aem up --local --studio --open '/.aem/cli/studio?path=/'
+aem up --studio --new          # creates ./my-aem-site
+aem up --studio --new my-site  # chooses a different new folder
 ```
 
-`--local` renders authored HTML from `content/` using local project code and the
-normal HTML pipeline, without a published content origin. Alternatively, add
-`--studio` to a connected development server and pull existing pages with
-`aem content` first. Use extension-less page paths such as `/products`.
+These are alternatives, not sequential commands. `--new` downloads the pinned
+official Adobe boilerplate, initializes Git, adds starter pages, navigation, and
+footer, then runs Studio inside the new project. No separate `create`, dependency
+install, or `--local` flag is needed to start authoring. Existing destinations
+are never overwritten. After stopping the server, run `cd my-site` (or
+`cd my-aem-site`) and `aem up --studio` to reopen it. Install the project's npm
+dependencies separately when using its development tools or npm scripts.
+
+**One content convention:** both new projects and imports use `content/`, separate
+from the site's code:
+
+```text
+my-site/
+  blocks/
+  scripts/
+  styles/
+  content/
+    index.html
+```
+
+For an existing EDS site without `content/`, `aem up --studio` automatically reads
+the site's sitemap (including nested sitemap indexes), downloads undecorated
+`.plain.html` pages, and stores editable documents under `content/`. It uses
+`--url` when supplied, otherwise the project-inferred preview origin. If no source
+can be determined, it asks for the preview or live site URL. In a non-interactive
+terminal, supply it explicitly:
+
+```bash
+aem up --studio --url https://your-existing-site.example
+```
+
+An HTTP 401 starts the existing EDS browser sign-in through Adobe/Okta, using the
+running local server for the state-checked callback. The Helix site token is saved
+privately to this project's `.hlx/.hlx-token`, excluded from Git, and reused for
+sitemap, page, and preview requests. Expired tokens trigger sign-in again.
+`--no-open` prints the local sign-in URL instead of opening a browser. Tokens are
+never stored in imported HTML or the import-source record.
+
+This authenticates EDS content access, not an application's separate login or
+session cookies. Cross-origin sign-in redirects and full login pages are reported
+instead of being copied into editable documents.
+
+The source is remembered in `content/.aem-studio.json`. Subsequent starts reuse
+the local documents without another import. To discover additional pages or retry
+failed downloads, run `aem up --studio --import-content`; existing local pages are
+never replaced or deleted. Imported content is excluded from the site's code Git
+repository. Local `content/` pages and project JS/CSS take precedence over the
+remote origin; resources not available locally can still fall back to it.
+
+This imports EDS page structure, not the browser's decorated DOM or scripts.
+Referenced images, data endpoints, and other remote assets are not an offline
+mirror. Navigation/footer fragments are also requested when available.
+
+For a da.live authoring checkout with content history and push support, the
+separate `aem content clone --all` (or `--path /products`) workflow remains
+available. Do not clone over local edits; use the content merge workflow to
+update that checkout. Sitemap imports do not create a da.live authoring connection
+or publishing configuration. Use extension-less page paths such as `/products`.
+
+To run directly from an unlinked CLI checkout, replace `aem` with
+`node /path/to/helix-cli/index.js`; run `npm ci` in the CLI checkout first.
+The separate `aem create my-site` command remains available for scaffolding
+without starting a server. No remote repository, authoring connection, or
+published site is created automatically. These experimental commands are not
+promised in the published CLI release.
 
 Studio supports page creation, copying and deletion, shared fragments,
 section/block outline navigation, text formatting, block insertion, variants,

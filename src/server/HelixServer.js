@@ -134,8 +134,10 @@ export class HelixServer extends BaseServer {
 
     this.log.info(`Starting login process for : ${this._project.org}/${this._project.site}. Redirecting...`);
     this._loginState = crypto.randomUUID();
-    const loginUrl = `${this._project.siteLoginUrl}&state=${this._loginState}`;
-    res.status(302).set('location', loginUrl).send('');
+    const loginUrl = new URL(this._project.siteLoginUrl);
+    loginUrl.searchParams.set('redirect_uri', `${this.scheme}://localhost:${this.port}${LOGIN_ACK_ROUTE}`);
+    loginUrl.searchParams.set('state', this._loginState);
+    res.status(302).set('location', loginUrl.href).send('');
   }
 
   /**
@@ -206,10 +208,17 @@ export class HelixServer extends BaseServer {
         }
 
         this.withSiteToken(siteToken);
+        this._project.siteToken = siteToken;
         this._project.headHtml.setSiteToken(siteToken);
         this._project.metadataSheet?.setSiteToken(siteToken);
-        await saveSiteTokenToFile(siteToken);
+        try {
+          await saveSiteTokenToFile(siteToken, this._project.directory);
+        } catch (error) {
+          this.emit('site-token-error', error);
+          throw error;
+        }
         this.log.info('Site token received and saved to file.');
+        this.emit('site-token', siteToken);
 
         res.status(200)
           .set('cache-control', CACHE_CONTROL)
@@ -229,9 +238,15 @@ export class HelixServer extends BaseServer {
       return;
     }
 
+    if (this.studioImportPending) {
+      res.status(200).set('cache-control', CACHE_CONTROL).type('html')
+        .send('<!doctype html><html lang="en"><meta charset="utf-8"><meta http-equiv="refresh" content="2"><title>AEM Studio</title><p>Signed in. Importing site content into your local workspace...</p></html>');
+      return;
+    }
+
     res.status(302)
       .set('cache-control', CACHE_CONTROL)
-      .set('location', '/')
+      .set('location', this._enableStudio ? '/.aem/cli/studio?path=/' : '/')
       .send('');
   }
 
