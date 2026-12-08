@@ -3,7 +3,7 @@
 <body>
   <form id="page-form"><input id="page-path"><button>Open</button></form>
   <button id="save" disabled>Save locally</button><button id="reload" data-tip="Reload from disk">Reload latest</button>
-  <button id="undo" disabled>Undo</button><span id="state"></span>
+  <button id="undo" disabled>Undo</button><button id="redo" disabled>Redo</button><span id="state"></span>
   <span id="project-name"></span><code id="document-path"></code><span id="preview-state"></span>
   <div id="workspace-notice" role="alert" hidden><span id="notice-message"></span><button id="dismiss-notice">Dismiss</button></div>
   <button id="open-ai" aria-controls="panel-ai" aria-expanded="false">Open AI workspace</button>
@@ -38,7 +38,7 @@
       <form id="agent-form"><textarea id="agent-prompt"></textarea><button id="agent-send">Send</button></form>
     </div>
   </section>
-  <div id="format-bar"><button data-command="bold">Bold</button><button data-command="createLink">Add link</button><select id="format-block"><option value="">Text style</option><option value="h2">Heading 2</option></select></div>
+  <div id="format-bar"><button data-command="bold">Bold</button><button data-command="createLink">Add link</button><button data-command="removeFormat">Clear formatting</button><select id="format-block"><option value="">Text style</option><option value="h2">Heading 2</option></select></div>
   <p id="status"></p><iframe id="document" sandbox="allow-same-origin allow-scripts"></iframe>
   <iframe id="preview"></iframe>
   <script type="module">

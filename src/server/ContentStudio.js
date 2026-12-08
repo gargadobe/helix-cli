@@ -53,6 +53,7 @@ const SHELL = `<!doctype html>
 <button type="button" data-view="edit" aria-pressed="true">Edit</button>
 <button type="button" data-view="preview" aria-pressed="false">Preview</button></div>
 <button id="undo" type="button" class="icon-button" data-icon="undo" data-tip="Undo" aria-label="Undo" disabled></button>
+<button id="redo" type="button" class="icon-button" data-icon="redo" data-tip="Redo (Ctrl Y / ⌘ Shift Z)" aria-label="Redo" disabled></button>
 <button id="reload" type="button" class="icon-button" data-icon="refresh" data-tip="Reload from disk" aria-label="Reload from disk"></button>
 <button id="save" type="button" class="primary" data-icon="save" data-tip="Save locally (Ctrl / ⌘ S)" aria-label="Save" disabled>Save</button>
 <button id="open-ai" type="button" class="icon-button ai-launcher" data-icon="sparkles" data-tip="AI workspace" aria-label="Open AI workspace" aria-controls="panel-ai" aria-expanded="false"></button></div></header>
@@ -145,7 +146,9 @@ const SHELL = `<!doctype html>
 <button type="button" class="icon-button" data-command="insertOrderedList" data-icon="numbers" data-tip="Numbered list" aria-label="Numbered list"></button>
 <span class="divider"></span>
 <button type="button" class="icon-button" data-command="createLink" data-icon="link" data-tip="Add link" aria-label="Add link"></button>
-<button type="button" class="icon-button" data-command="unlink" data-icon="unlink" data-tip="Remove link" aria-label="Remove link"></button></div>
+<button type="button" class="icon-button" data-command="unlink" data-icon="unlink" data-tip="Remove link" aria-label="Remove link"></button>
+<span class="divider"></span>
+<button type="button" class="icon-button" data-command="removeFormat" data-icon="eraser" data-tip="Clear formatting" aria-label="Clear formatting"></button></div>
 <iframe id="document" title="Editable authoring document" sandbox="allow-same-origin allow-scripts"></iframe>
 <div role="separator" tabindex="0" class="resize-handle" data-resize="editor" aria-orientation="vertical" aria-label="Resize editor and preview" title="Drag or use arrow keys to resize. Double-click to reset."></div></section>
 <section class="pane" aria-label="Site preview"><div class="pane-heading"><h2 class="pane-title">Preview</h2>

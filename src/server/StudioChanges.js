@@ -517,6 +517,7 @@ export default class StudioChanges {
       ...(target === 'content' ? {
         beforeState,
         afterState: local ? 'present' : 'missing',
+        afterRevision: local ? digest(local) : null,
         ...(localBefore !== null ? { localBefore, localBaseline } : {}),
       } : {}),
     };

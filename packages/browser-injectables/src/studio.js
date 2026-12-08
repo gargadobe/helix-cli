@@ -27,6 +27,7 @@ const pageInput = $('#page-path');
 const saveButton = $('#save');
 const reloadButton = $('#reload');
 const undoButton = $('#undo');
+const redoButton = $('#redo');
 const documentFrame = $('#document');
 const previewFrame = $('#preview');
 const status = $('#status');
@@ -45,6 +46,12 @@ let bodyWrapper;
 let editable;
 let selected = null;
 let undoStack = [];
+let redoStack = [];
+let lastSnapshot;
+let beforeInput;
+let savedHtml = '';
+let lastInputType;
+let lastInputTime = 0;
 let changeTimer;
 let toastTimer;
 let busyLabel = 'Working…';
@@ -107,6 +114,9 @@ function setBusy(value, label = 'Working…') {
   documentFrame.setAttribute('aria-busy', String(value));
   if (undoButton) {
     undoButton.disabled = value || !undoStack.length;
+  }
+  if (redoButton) {
+    redoButton.disabled = value || !redoStack.length;
   }
   $('#page-form button').disabled = value;
   // Controls opt in with data-idle; data-edit also needs a loaded document, and
@@ -174,20 +184,20 @@ function refreshPreview() {
   }
 }
 
-function markDirty() {
-  const firstEdit = !dirty;
-  dirty = true;
-  saveButton.disabled = busy;
-  showState();
-  if (firstEdit) {
-    emit('dirty');
-  }
-}
-
 function cleanHtml() {
   const copy = editable.cloneNode(true);
   copy.querySelectorAll(`[${MARK}]`).forEach((element) => element.removeAttribute(MARK));
   return copy.innerHTML;
+}
+
+function markDirty() {
+  const wasDirty = dirty;
+  dirty = cleanHtml() !== savedHtml;
+  saveButton.disabled = busy || !dirty;
+  showState();
+  if (wasDirty !== dirty) {
+    emit('dirty');
+  }
 }
 
 function select(element, { scroll = true } = {}) {
@@ -205,9 +215,85 @@ function select(element, { scroll = true } = {}) {
   emit('select', selected);
 }
 
+function snapshot() {
+  // Keep caret addresses stable when adjacent text nodes are restored from HTML.
+  editable.normalize();
+  const result = { html: cleanHtml() };
+  const selection = documentFrame.contentWindow.getSelection();
+  if (selection.rangeCount && editable.contains(selection.getRangeAt(0).commonAncestorContainer)) {
+    const range = selection.getRangeAt(0);
+    const address = (node) => {
+      const indices = [];
+      let current = node;
+      while (current !== editable) {
+        indices.unshift([...current.parentNode.childNodes].indexOf(current));
+        current = current.parentNode;
+      }
+      return indices;
+    };
+    result.selection = {
+      start: address(range.startContainer),
+      startOffset: range.startOffset,
+      end: address(range.endContainer),
+      endOffset: range.endOffset,
+    };
+  }
+  return result;
+}
+
+function remember(inputType) {
+  const next = snapshot();
+  if (next.html !== lastSnapshot?.html) {
+    const typing = ['insertText', 'deleteContentBackward', 'deleteContentForward'].includes(inputType);
+    const continuing = typing && inputType === lastInputType && Date.now() - lastInputTime < 750
+      && JSON.stringify(beforeInput?.selection) === JSON.stringify(lastSnapshot?.selection);
+    if (!continuing) {
+      undoStack.push(beforeInput || lastSnapshot);
+      undoStack = undoStack.slice(-50);
+    }
+    redoStack = [];
+    lastSnapshot = next;
+    lastInputTime = Date.now();
+    undoButton.disabled = false;
+    if (redoButton) {
+      redoButton.disabled = true;
+    }
+  }
+  lastInputType = inputType;
+  beforeInput = null;
+}
+
+function updateFormatting() {
+  if (!editable) {
+    return;
+  }
+  const editorDocument = documentFrame.contentDocument;
+  const selection = documentFrame.contentWindow.getSelection();
+  const fixedWeight = selection.rangeCount > 0
+    && [...editable.querySelectorAll('h1,h2,h3,h4,h5,h6,th')]
+      .some((node) => selection.getRangeAt(0).intersectsNode(node));
+  const bold = $('#format-bar [data-command="bold"]');
+  if (bold) {
+    bold.dataset.blocked = String(fixedWeight);
+    bold.disabled = busy || fixedWeight;
+    bold.dataset.tip = fixedWeight ? 'Heading weight follows the text style. Choose Paragraph for normal text.' : 'Bold';
+  }
+  for (const command of ['bold', 'italic', 'insertUnorderedList', 'insertOrderedList']) {
+    $(`#format-bar [data-command="${command}"]`)
+      ?.setAttribute('aria-pressed', String(editorDocument.queryCommandState(command)));
+  }
+  const style = $('#format-block');
+  if (style) {
+    const value = editorDocument.queryCommandValue('formatBlock').toLowerCase().replace(/[<>]/g, '');
+    style.value = [...style.options].some((option) => option.value === value) ? value : '';
+  }
+}
+
 function changed() {
+  remember();
   markDirty();
   clearTimeout(changeTimer);
+  updateFormatting();
   emit('change');
 }
 
@@ -218,28 +304,47 @@ function transaction(run) {
   if (!editable) {
     return false;
   }
-  const before = cleanHtml();
+  beforeInput = snapshot();
   const result = run();
   if (result === false) {
+    beforeInput = null;
     return false;
   }
-  undoStack.push(before);
-  undoStack = undoStack.slice(-50);
-  undoButton.disabled = false;
   changed();
   return result;
 }
 
-function undo() {
-  if (busy || !editable || !undoStack.length) {
+function history(redo = false) {
+  const from = redo ? redoStack : undoStack;
+  const to = redo ? undoStack : redoStack;
+  if (busy || !editable || !from.length) {
     return;
   }
-  editable.innerHTML = undoStack.pop();
+  to.push(snapshot());
+  const previous = from.pop();
+  editable.innerHTML = previous.html;
+  lastSnapshot = previous;
+  if (previous.selection) {
+    const {
+      start, startOffset, end, endOffset,
+    } = previous.selection;
+    const nodeAt = (address) => address.reduce((node, index) => node.childNodes[index], editable);
+    const range = documentFrame.contentDocument.createRange();
+    range.setStart(nodeAt(start), startOffset);
+    range.setEnd(nodeAt(end), endOffset);
+    const selection = documentFrame.contentWindow.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+  documentFrame.contentWindow.focus();
   undoButton.disabled = !undoStack.length;
+  if (redoButton) {
+    redoButton.disabled = !redoStack.length;
+  }
   selected = null;
   emit('select', null);
   changed();
-  message('Undone.');
+  message(redo ? 'Redone locally.' : 'Undone locally.');
 }
 
 // The top-level section after which new blocks or sections are inserted.
@@ -257,6 +362,7 @@ function trackSelection() {
   if (!view.document.hasFocus()) {
     return;
   }
+  updateFormatting();
   const anchor = view.getSelection()?.anchorNode;
   let node = anchor?.nodeType === 1 ? anchor : anchor?.parentElement;
   if (!node || !editable.contains(node) || node === editable) {
@@ -288,7 +394,12 @@ async function save() {
     const saved = await mutate(`${route}/page?path=${encodeURIComponent(pagePath)}`, 'PUT', { html, revision });
     source = copy;
     revision = saved.revision;
+    savedHtml = cleanHtml();
+    lastSnapshot = snapshot();
+    beforeInput = null;
+    lastInputType = null;
     dirty = false;
+    updateFormatting();
     refreshPreview();
     message('Saved locally to content/. Nothing is published.');
     emit('saved');
@@ -304,6 +415,18 @@ function onShortcut(event) {
     event.preventDefault();
     if (!dialog.open) {
       save();
+    }
+  }
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.isComposing && !dialog.open
+    && documentFrame.contentDocument?.contains(event.target)) {
+    const key = event.key.toLowerCase();
+    if (key === 'b' && $('#format-bar [data-command="bold"]')?.dataset.blocked === 'true') {
+      event.preventDefault();
+      message('Heading weight follows the text style. Choose Paragraph for normal text.');
+    }
+    if (key === 'z' || key === 'y') {
+      event.preventDefault();
+      history(key === 'y' || event.shiftKey);
     }
   }
 }
@@ -347,6 +470,7 @@ async function load(pathname, { force = false } = {}) {
     editable = null;
     selected = null;
     undoStack = [];
+    redoStack = [];
     const documentId = crypto.randomUUID();
     await new Promise((resolve) => {
       documentFrame.onload = () => {
@@ -359,8 +483,37 @@ async function load(pathname, { force = false } = {}) {
         editable.setAttribute('aria-label', 'Page content');
         editable.setAttribute('role', 'textbox');
         editable.setAttribute('aria-multiline', 'true');
-        editable.addEventListener('input', () => {
+        let composing = false;
+        editable.addEventListener('compositionstart', () => {
+          beforeInput = snapshot();
+          composing = true;
+        });
+        editable.addEventListener('compositionend', () => {
+          composing = false;
+          changed();
+        });
+        editable.addEventListener('beforeinput', (event) => {
+          if (composing || event.isComposing) {
+            return;
+          }
+          if (event.inputType === 'formatBold'
+            && $('#format-bar [data-command="bold"]')?.dataset.blocked === 'true') {
+            event.preventDefault();
+            return;
+          }
+          if (['historyUndo', 'historyRedo'].includes(event.inputType)) {
+            event.preventDefault();
+            history(event.inputType === 'historyRedo');
+          } else {
+            beforeInput = snapshot();
+          }
+        });
+        editable.addEventListener('input', (event) => {
+          if (!composing && !event.isComposing) {
+            remember(event.inputType);
+          }
           markDirty();
+          updateFormatting();
           clearTimeout(changeTimer);
           changeTimer = setTimeout(() => emit('change'), 250);
         });
@@ -390,6 +543,10 @@ async function load(pathname, { force = false } = {}) {
         });
         editorDocument.addEventListener('selectionchange', trackSelection);
         editorDocument.addEventListener('keydown', onShortcut);
+        lastSnapshot = snapshot();
+        savedHtml = lastSnapshot.html;
+        beforeInput = null;
+        lastInputType = null;
         resolve();
       };
       // WebKit needs allow-scripts for parent listeners; CSP still blocks authored scripts.
@@ -398,6 +555,7 @@ async function load(pathname, { force = false } = {}) {
         <link rel="stylesheet" href="${authoringStyles}"></head>
         <body class="authoring">${content.innerHTML}</body></html>`;
     });
+    updateFormatting();
     refreshPreview();
     const url = new URL(window.location);
     url.searchParams.set('path', pagePath);
@@ -423,6 +581,11 @@ function clear() {
   selected = null;
   dirty = false;
   undoStack = [];
+  redoStack = [];
+  lastSnapshot = null;
+  beforeInput = null;
+  savedHtml = '';
+  lastInputType = null;
   clearTimeout(changeTimer);
   documentFrame.onload = null;
   documentFrame.srcdoc = `<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -504,6 +667,9 @@ function initChrome() {
     if (busy || !editable) {
       return;
     }
+    if (command === 'bold' && $('#format-bar [data-command="bold"]')?.dataset.blocked === 'true') {
+      return;
+    }
     const editorDocument = documentFrame.contentDocument;
     documentFrame.contentWindow.focus();
     editorDocument.execCommand('styleWithCSS', false, false);
@@ -560,10 +726,11 @@ function initChrome() {
       if (style.value) {
         run('formatBlock', `<${style.value}>`);
       }
-      style.value = '';
+      updateFormatting();
     });
   }
-  undoButton?.addEventListener('click', undo);
+  undoButton?.addEventListener('click', () => history());
+  redoButton?.addEventListener('click', () => history(true));
 }
 
 saveButton.addEventListener('click', save);

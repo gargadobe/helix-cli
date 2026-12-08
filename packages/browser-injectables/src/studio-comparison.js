@@ -10,6 +10,8 @@
  * governing permissions and limitations under the License.
  */
 
+import { iconButton } from './studio-icons.js';
+
 const TAGS = new Set(('div p h1 h2 h3 h4 h5 h6 ul ol li table thead tbody tfoot tr th td '
   + 'picture img a strong b em i u s del ins blockquote pre code br hr span dl dt dd '
   + 'section header footer nav figure figcaption sup sub small mark').split(' '));
@@ -225,33 +227,50 @@ export function createContentComparison(studio, reviewFile) {
     return null;
   }
   const label = pane.getAttribute('aria-label');
+  let restoreModel = null;
+  let restoring = false;
   const region = document.createElement('section');
   region.className = 'content-comparison';
   region.setAttribute('aria-label', 'Content comparison');
   region.hidden = true;
   const header = document.createElement('div');
-  header.className = 'pane-heading';
+  header.className = 'pane-heading comparison-header';
   const title = document.createElement('h2');
-  title.className = 'pane-title';
+  title.className = 'sr-only';
   title.textContent = 'Content comparison';
-  const closeButton = document.createElement('button');
-  closeButton.type = 'button';
-  closeButton.className = 'quiet';
-  closeButton.textContent = 'Back to preview';
-  header.append(title, closeButton);
+  const closeButton = iconButton('close', 'Back to preview');
+  const edit = document.createElement('button');
+  edit.type = 'button';
+  edit.className = 'quiet comparison-edit';
+  edit.textContent = 'Edit page';
+  const restore = document.createElement('button');
+  restore.type = 'button';
+  restore.className = 'quiet comparison-restore';
+  restore.textContent = 'Revert file…';
+  restore.hidden = true;
+  restore.disabled = true;
   const context = document.createElement('div');
   context.className = 'comparison-context';
   const pathname = document.createElement('strong');
   const notice = document.createElement('span');
   notice.setAttribute('role', 'status');
   const updateDraft = () => {
+    notice.hidden = !studio.dirty;
     notice.textContent = studio.dirty
       ? 'Unsaved editor changes are not included. Save to update this comparison.'
       : 'Saved versions only · read-only';
     region.querySelector('[data-comparison-review]')?.toggleAttribute('disabled', studio.dirty);
+    restore.disabled = !restoreModel || studio.dirty || studio.busy || restoring;
+    edit.disabled = studio.busy || restoring;
+    restore.textContent = restoring ? 'Reverting…' : 'Revert file…';
+    restore.title = studio.dirty ? 'Save or discard your unsaved draft before reverting a file.'
+      : 'Replace the entire local file with its verified import or last-uploaded version.';
   };
-  updateDraft();
   context.append(pathname, notice);
+  const actions = document.createElement('div');
+  actions.className = 'comparison-actions';
+  actions.append(closeButton, edit, restore);
+  header.append(title, context, actions);
   const basisLabel = document.createElement('label');
   basisLabel.className = 'comparison-basis';
   basisLabel.textContent = 'Compare';
@@ -267,7 +286,19 @@ export function createContentComparison(studio, reviewFile) {
   basisLabel.hidden = true;
   const scope = document.createElement('p');
   scope.className = 'comparison-scope';
-  scope.setAttribute('role', 'status');
+  const help = document.createElement('details');
+  help.className = 'comparison-help';
+  const helpToggle = document.createElement('summary');
+  helpToggle.textContent = 'About';
+  helpToggle.setAttribute('aria-label', 'About this comparison');
+  help.append(helpToggle, scope);
+  help.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && help.open) {
+      help.open = false;
+      helpToggle.focus();
+      event.preventDefault();
+    }
+  });
   const toolbar = document.createElement('div');
   toolbar.className = 'comparison-toolbar';
   const summary = document.createElement('p');
@@ -279,17 +310,23 @@ export function createContentComparison(studio, reviewFile) {
   const previous = document.createElement('button');
   previous.type = 'button';
   previous.className = 'quiet';
-  previous.textContent = 'Previous change';
+  previous.textContent = 'Previous';
+  previous.setAttribute('aria-label', 'Previous change');
   const next = document.createElement('button');
   next.type = 'button';
   next.className = 'quiet';
-  next.textContent = 'Next change';
-  toolbar.append(summary, previous, position, next);
+  next.textContent = 'Next';
+  next.setAttribute('aria-label', 'Next change');
+  const navigation = document.createElement('div');
+  navigation.className = 'comparison-navigation';
+  navigation.append(previous, position, next);
+  toolbar.append(basisLabel, summary, navigation, help);
   toolbar.hidden = true;
   const columns = document.createElement('div');
   columns.className = 'comparison-columns';
-  region.append(header, context, basisLabel, scope, toolbar, columns);
+  region.append(header, toolbar, columns);
   pane.append(region);
+  updateDraft();
   let generation = 0;
   let activeFile;
   let opener;
@@ -300,7 +337,7 @@ export function createContentComparison(studio, reviewFile) {
     position.textContent = changes.length ? `${selected + 1} of ${changes.length}` : '';
     columns.querySelectorAll('iframe').forEach((frame) => {
       const doc = frame.contentDocument;
-      if (!doc?.body.classList.contains('comparison-authoring')) {
+      if (!doc?.body?.classList.contains('comparison-authoring')) {
         return;
       }
       for (const element of doc.querySelectorAll('[data-comparison-id]')) {
@@ -328,6 +365,10 @@ export function createContentComparison(studio, reviewFile) {
   const close = (restoreFocus = true) => {
     generation += 1;
     activeFile = null;
+    restoreModel = null;
+    restore.hidden = true;
+    edit.hidden = true;
+    help.open = false;
     region.hidden = true;
     columns.replaceChildren();
     pane.classList.remove('comparing');
@@ -361,13 +402,15 @@ export function createContentComparison(studio, reviewFile) {
     const name = document.createElement('h3');
     name.textContent = heading;
     const description = document.createElement('p');
+    description.className = 'sr-only';
     description.textContent = detail;
+    bar.title = detail;
     bar.append(name, description);
-    if (changes.length) {
+    if (body.querySelector(`[data-comparison-change="${before ? 'removed' : 'added'}"]`)) {
       const key = document.createElement('span');
       key.className = 'comparison-key';
       key.dataset.comparisonKind = before ? 'removed' : 'added';
-      key.textContent = before ? '− Removed / previous' : '+ Added / new';
+      key.textContent = before ? '− Previous' : '+ New';
       bar.append(key);
     }
     article.append(bar);
@@ -403,6 +446,10 @@ export function createContentComparison(studio, reviewFile) {
   const show = async (file, focus = true) => {
     generation += 1;
     const current = generation;
+    restoreModel = null;
+    restore.hidden = true;
+    edit.hidden = false;
+    help.open = false;
     if (activeFile !== file) {
       basis.value = 'local';
     }
@@ -448,6 +495,16 @@ export function createContentComparison(studio, reviewFile) {
           beforeState = 'present';
         }
         const afterState = result.afterState || (result.after ? 'present' : 'missing');
+        if (local && afterState === 'present') {
+          restore.hidden = false;
+          if (result.afterRevision && result.localBefore.trim()
+            && result.localBefore !== result.after) {
+            restoreModel = {
+              file, html: result.localBefore, revision: result.afterRevision,
+            };
+          }
+        }
+        updateDraft();
         const before = authoringBody(local ? result.localBefore : result.before, file);
         const after = authoringBody(result.after, file);
         const comparable = ['present', 'missing'].includes(beforeState);
@@ -471,8 +528,9 @@ export function createContentComparison(studio, reviewFile) {
         }
         previous.disabled = changes.length < 2;
         next.disabled = changes.length < 2;
-        previous.hidden = !changes.length;
-        next.hidden = !changes.length;
+        previous.hidden = changes.length < 2;
+        next.hidden = changes.length < 2;
+        position.hidden = changes.length < 2;
         toolbar.hidden = false;
         columns.replaceChildren(
           version(
@@ -508,7 +566,24 @@ export function createContentComparison(studio, reviewFile) {
       }
     }
   };
-  basis.addEventListener('change', () => show(activeFile, false));
+  const fileOfPage = (page) => page
+    && `${page.slice(1)}${page.endsWith('/') ? 'index' : ''}.html`;
+  const pageOfFile = (file) => {
+    const name = file.slice(0, -5);
+    return name === 'index' ? '/' : `/${name.replace(/\/index$/, '/')}`;
+  };
+  edit.addEventListener('click', async () => {
+    if (!activeFile || studio.busy || restoring) {
+      return;
+    }
+    if (fileOfPage(studio.pagePath) !== activeFile
+      && !(await studio.open(pageOfFile(activeFile)))) {
+      return;
+    }
+    studio.showTab('pages');
+    document.querySelector('.view-switch [data-view="edit"]')?.click();
+    studio.editor?.focus({ preventScroll: true });
+  });
   const empty = (text = 'Select a changed file to review its differences.') => {
     close(false);
     pane.classList.add('comparing');
@@ -521,6 +596,50 @@ export function createContentComparison(studio, reviewFile) {
     updateDraft();
     columns.replaceChildren(status(text));
   };
+  restore.addEventListener('click', async () => {
+    if (!restoreModel || restoring || studio.dirty || studio.busy) {
+      return;
+    }
+    const model = restoreModel;
+    const current = generation;
+    const accepted = await studio.confirm({
+      title: 'Revert local file?',
+      description: `Replace all saved changes in ${model.file} with its verified import or last-uploaded version? This restores the entire file, including markup and metadata. DA and Git are not changed.`,
+      confirmLabel: 'Revert file',
+      danger: true,
+    });
+    if (!accepted || current !== generation || studio.dirty || studio.busy) {
+      return;
+    }
+    restoring = true;
+    studio.setBusy(true, 'Reverting…');
+    updateDraft();
+    try {
+      await studio.mutate(`${studio.route}/page?path=${encodeURIComponent(pageOfFile(model.file))}`, 'PUT', {
+        html: model.html, revision: model.revision,
+      });
+      empty('Local changes reverted. Select another file to review.');
+      studio.setBusy(false);
+      const currentFile = fileOfPage(studio.pagePath);
+      if (currentFile === model.file) {
+        const opened = await studio.open(studio.pagePath, { force: true });
+        if (!opened) {
+          studio.emit('project-changed');
+          studio.message('The file was reverted on disk, but the editor could not reload. Reload the document before editing again.', true);
+          return;
+        }
+      }
+      studio.emit('project-changed');
+      studio.message(`Reverted ${model.file} locally. Nothing was published.`);
+    } catch (error) {
+      studio.message(error.message, true);
+    } finally {
+      restoring = false;
+      studio.setBusy(false);
+      updateDraft();
+    }
+  });
+  basis.addEventListener('change', () => show(activeFile, false));
   return {
     show,
     close,

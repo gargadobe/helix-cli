@@ -499,6 +499,129 @@ describe('Local content Studio browser', () => {
     assert.include(frame.contentWindow.model.html, 'src="/products/photo.webp"');
   });
 
+  it('undoes and redoes typing with the caret and saved state intact', async () => {
+    const selection = editor.ownerDocument.defaultView.getSelection();
+    const range = editor.ownerDocument.createRange();
+    range.setStart(editor.querySelector('p').firstChild, 3);
+    range.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    editor.dispatchEvent(new Event('beforeinput'));
+    edit('Changed text');
+    assert.isFalse(doc.querySelector('#undo').disabled);
+    doc.querySelector('#undo').click();
+    assert.equal(editor.querySelector('p').textContent, 'Original');
+    assert.equal(selection.anchorOffset, 3);
+    assert.isTrue(doc.querySelector('#save').disabled);
+    assert.equal(doc.querySelector('#state').textContent, 'Saved locally');
+    doc.querySelector('#redo').click();
+    assert.equal(editor.querySelector('p').textContent, 'Changed text');
+    assert.isFalse(doc.querySelector('#save').disabled);
+    doc.querySelector('#undo').click();
+    edit('Different branch');
+    assert.isTrue(doc.querySelector('#redo').disabled);
+  });
+
+  it('keeps typing and structural changes in one ordered undo/redo history', () => {
+    edit('Typed before section');
+    doc.querySelector('#add-section').click();
+    assert.equal(editor.children.length, 2);
+    doc.querySelector('#undo').click();
+    assert.equal(editor.children.length, 1);
+    assert.equal(editor.querySelector('p').textContent, 'Typed before section');
+    editor.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'z', ctrlKey: true, bubbles: true, cancelable: true,
+    }));
+    assert.equal(editor.querySelector('p').textContent, 'Original');
+    editor.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'z', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true,
+    }));
+    doc.querySelector('#redo').click();
+    assert.equal(editor.children.length, 2);
+    assert.equal(editor.querySelector('p').textContent, 'Typed before section');
+  });
+
+  it('reflects selected formatting and lets authors clear it with undo support', () => {
+    const selection = editor.ownerDocument.defaultView.getSelection();
+    const range = editor.ownerDocument.createRange();
+    range.selectNodeContents(editor.querySelector('p'));
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const bold = doc.querySelector('[data-command="bold"]');
+    bold.click();
+    assert.isNotNull(editor.querySelector('p b, p strong'));
+    assert.equal(bold.getAttribute('aria-pressed'), 'true');
+    doc.querySelector('[data-command="removeFormat"]').click();
+    assert.isNull(editor.querySelector('p b, p strong'));
+    assert.equal(bold.getAttribute('aria-pressed'), 'false');
+    doc.querySelector('#undo').click();
+    assert.isNotNull(editor.querySelector('p b, p strong'));
+    doc.querySelector('#redo').click();
+    assert.isNull(editor.querySelector('p b, p strong'));
+  });
+
+  it('keeps composition input as one undo step without rewriting it mid-composition', () => {
+    editor.dispatchEvent(new Event('compositionstart'));
+    edit('Composing');
+    edit('Composed text');
+    editor.dispatchEvent(new Event('compositionend'));
+    doc.querySelector('#undo').click();
+    assert.equal(editor.querySelector('p').textContent, 'Original');
+    doc.querySelector('#redo').click();
+    assert.equal(editor.querySelector('p').textContent, 'Composed text');
+  });
+
+  it('keeps heading weight semantic without creating CSP-blocked inline styling', () => {
+    const selection = editor.ownerDocument.defaultView.getSelection();
+    const range = editor.ownerDocument.createRange();
+    range.selectNodeContents(editor.querySelector('p'));
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const style = doc.querySelector('#format-block');
+    style.value = 'h2';
+    style.dispatchEvent(new Event('change'));
+    assert.isNotNull(editor.querySelector('h2'));
+    const bold = doc.querySelector('[data-command="bold"]');
+    assert.isTrue(bold.disabled);
+    bold.click();
+    assert.isNull(editor.querySelector('[style]'));
+    const shortcut = new KeyboardEvent('keydown', {
+      key: 'b', ctrlKey: true, bubbles: true, cancelable: true,
+    });
+    editor.dispatchEvent(shortcut);
+    assert.isTrue(shortcut.defaultPrevented);
+    assert.isNull(editor.querySelector('[style]'));
+    doc.querySelector('#undo').click();
+    assert.equal(editor.querySelector('p').textContent, 'Original');
+    assert.isTrue(doc.querySelector('#save').disabled);
+  });
+
+  it('starts a new typing undo step after saving', async () => {
+    const selection = editor.ownerDocument.defaultView.getSelection();
+    const caret = editor.ownerDocument.createRange();
+    const text = editor.querySelector('p').firstChild;
+    caret.setStart(text, text.length);
+    caret.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(caret);
+    const type = (suffix) => {
+      editor.dispatchEvent(new Event('beforeinput'));
+      text.appendData(suffix);
+      caret.setStart(text, text.length);
+      caret.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(caret);
+      editor.dispatchEvent(new frame.contentWindow.InputEvent('input', { inputType: 'insertText' }));
+    };
+    type(' A');
+    doc.querySelector('#save').click();
+    await waitFor(() => doc.querySelector('#state').textContent === 'Saved locally');
+    type(' B');
+    doc.querySelector('#undo').click();
+    assert.equal(editor.querySelector('p').textContent, 'Original A');
+    assert.isTrue(doc.querySelector('#save').disabled);
+  });
+
   it('inserts a block as an authoring table and undoes the entire structural edit', async () => {
     await waitFor(() => doc.querySelector('.card .primary'));
     doc.querySelector('.card .primary').click();

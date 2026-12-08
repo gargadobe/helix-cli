@@ -93,6 +93,12 @@ describe('Studio Changes panel', () => {
     studio = {
       route: '/studio',
       dirty: false,
+      busy: false,
+      pagePath: '/',
+      setBusy(value) { this.busy = value; },
+      async open() { return true; },
+      showTab(name) { events.get('tab')?.(name); },
+      emit(name) { events.get(name)?.(); },
       on(name, callback) { events.set(name, callback); },
       async request(url) {
         requests.push(url);
@@ -413,6 +419,83 @@ describe('Studio Changes panel', () => {
     assert.equal(after.querySelector('em').dataset.comparisonChange, 'added');
     assert.equal(after.querySelector('img').dataset.comparisonChange, 'added');
     assert.include(panel.querySelector('.comparison-summary').textContent, 'Updated 3');
+  });
+
+  it('confirms a full-file local revert, guards drafts, and refreshes the open document', async () => {
+    Object.assign(diffResult, {
+      localBefore: '<html><head><title>Preserved metadata</title></head><body><main>Original</main></body></html>',
+      localBaseline: 'Originally imported version',
+      after: '<body><main>Edited</main></body>',
+      afterRevision: 'reviewed-saved-revision',
+      afterState: 'present',
+    });
+    const reopened = [];
+    studio.open = async (...args) => {
+      reopened.push(args);
+      return true;
+    };
+    await open();
+    panel.querySelector('#changes-content .change-files button').click();
+    const revert = panel.querySelector('.comparison-restore');
+    await waitFor(() => !revert.disabled);
+    revert.click();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    assert.equal(mutations.length, 0);
+    studio.dirty = true;
+    events.get('dirty')();
+    assert.isTrue(revert.disabled);
+    studio.dirty = false;
+    events.get('dirty')();
+    accepted = true;
+    revert.click();
+    await waitFor(() => messages.some(([text]) => text.includes('Reverted index.html locally')));
+    assert.deepEqual(mutations, [[
+      '/studio/page?path=%2F', 'PUT',
+      { html: diffResult.localBefore, revision: 'reviewed-saved-revision' },
+    ]]);
+    assert.deepEqual(reopened, [['/', { force: true }]]);
+    assert.isFalse(studio.busy);
+  });
+
+  it('keeps the comparison intact when a revert detects an external change', async () => {
+    Object.assign(diffResult, {
+      localBefore: '<main>Original</main>',
+      after: '<main>Saved edit</main>',
+      afterRevision: 'old-revision',
+    });
+    studio.mutate = async () => {
+      throw Object.assign(new Error('File changed outside Studio'), { status: 409 });
+    };
+    accepted = true;
+    await open();
+    panel.querySelector('#changes-content .change-files button').click();
+    const revert = panel.querySelector('.comparison-restore');
+    await waitFor(() => !revert.disabled);
+    revert.click();
+    await waitFor(() => messages.some(([text, error]) => error && text.includes('File changed')));
+    assert.isFalse(panel.querySelector('.content-comparison').hidden);
+    assert.equal(panel.querySelectorAll('.content-comparison iframe').length, 2);
+    assert.isFalse(revert.disabled);
+    assert.isFalse(studio.busy);
+    assert.equal(mutations.length, 0);
+  });
+
+  it('opens the selected file for editing without reloading an existing draft', async () => {
+    let opens = 0;
+    studio.open = async () => {
+      opens += 1;
+      return true;
+    };
+    studio.dirty = true;
+    await open();
+    panel.querySelector('#changes-content .change-files button').click();
+    await waitFor(() => panel.querySelector('.content-comparison[aria-busy="false"]'));
+    panel.querySelector('.comparison-edit').click();
+    assert.equal(opens, 0);
+    assert.isTrue(panel.querySelector('.content-comparison').hidden);
+    assert.isTrue(studio.dirty);
   });
 
   it('ignores HTML serialization differences and explains when body content is unchanged', async () => {

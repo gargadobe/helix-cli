@@ -20,6 +20,7 @@ import StudioAgentBridge from '../src/server/StudioAgentBridge.js';
 import StudioBlocks from '../src/server/StudioBlocks.js';
 import StudioChanges from '../src/server/StudioChanges.js';
 import StudioDaAuth from '../src/server/StudioDaAuth.js';
+import { saveContentBaseline } from '../src/content/site-import.js';
 import { createTestRoot } from './utils.js';
 
 describe('Local content Studio', () => {
@@ -71,6 +72,26 @@ describe('Local content Studio', () => {
     });
     return { status: response.status, body: await response.json() };
   }
+
+  it('restores a verified full-file snapshot only when the reviewed saved revision still matches', async () => {
+    const baseline = '<!doctype html><html><head><title>Preserve metadata</title></head><body><main>Original</main></body></html>';
+    const hash = await saveContentBaseline(root, baseline);
+    await fs.writeFile(path.join(root, 'content/.aem-studio.json'), JSON.stringify({
+      source: 'https://example.com/', files: { 'index.html': hash },
+    }));
+    await fs.writeFile(path.join(root, 'content/index.html'), '<main>My saved edit</main>');
+    await start();
+    await session();
+    const comparison = await (await fetch(`${base}/changes/diff?target=content&path=index.html`)).json();
+    assert.equal(comparison.localBefore, baseline);
+    assert.equal(comparison.afterRevision, (await read()).body.revision);
+    await fs.writeFile(path.join(root, 'content/index.html'), '<main>External edit</main>');
+    assert.equal((await save(comparison.localBefore, comparison.afterRevision)).status, 409);
+    assert.equal((await read()).body.html, '<main>External edit</main>');
+    const latest = await (await fetch(`${base}/changes/diff?target=content&path=index.html`)).json();
+    assert.equal((await save(latest.localBefore, latest.afterRevision)).status, 200);
+    assert.equal((await read()).body.html, baseline);
+  });
 
   beforeEach(async () => {
     root = await createTestRoot();

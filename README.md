@@ -153,7 +153,9 @@ source but never uploads it or skips the explicit upload review.
 
 Changes hides the authoring editor and expands the review workspace. Content
 comparisons show read-only authoring views side by side, with removed/previous
-content in red and added/new content in green. **Your edits** compares against a
+content in red and added/new content in green. Compact controls keep the document
+in view; **About** explains the comparison without occupying a permanent row.
+**Your edits** compares against a
 verified snapshot from import or the last upload, avoiding unrelated differences
 introduced by HTTP import transformations. Choose **DA source** for the full
 remote-source comparison; this is also the fallback when no verified snapshot is
@@ -163,8 +165,13 @@ edits, including links, images and block structure. An unloaded DA baseline offe
 **Review DA version**; this selects the file and reviews it with the current
 selection without uploading anything. Unsaved editor changes are explicitly
 excluded until saved. Highlights cover authored body content, not HTML metadata.
-Choose **Back to preview** to return to Pages and restore the preview without replacing an
-unsaved editor draft. Code comparisons remain source-based; the
+**Edit page** returns directly to the selected document, preserving an existing
+unsaved draft when that page is already open. **Revert file** restores the whole
+saved local file to its verified import or last-uploaded snapshot after confirmation.
+It is unavailable with an unsaved draft or without a verified baseline, rejects
+concurrent external edits, and never modifies DA or Git. It does not revert
+individual highlights. The close button (**Back to preview**) returns to Pages.
+Code comparisons remain source-based; the
 Code tab contains the Git commit message and push action. Publishing controls
 stay separate from the scrolling file tree. Content selections survive refresh,
 but uploading still requires a matching DA review. Account details collapse
@@ -203,7 +210,13 @@ promised in the published CLI release.
 
 Studio supports page creation, copying and deletion, shared fragments,
 section/block outline navigation, text formatting, block insertion, variants,
-rows and columns, and structural Undo. The block catalog combines project code
+rows and columns, and unified Undo/Redo for typing, formatting and structural
+changes. Undo restores the caret and recognizes a return to the saved version;
+redo is cleared when a different edit starts. Use Ctrl/Command Z to undo,
+Ctrl Y or Command/Ctrl Shift Z to redo. Formatting tools show the current
+selection's bold, italic and list state, and **Clear formatting** removes inline
+formatting without removing text. Headings keep the weight defined by their text
+style rather than adding inline CSS. The block catalog combines project code
 with a bundled inventory of the pinned Adobe block collection. Installing code
 and downloading sample content require network; installed project blocks can
 be reused offline. Collection code includes provenance and its license, and
