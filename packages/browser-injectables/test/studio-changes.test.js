@@ -112,6 +112,16 @@ describe('Studio Changes panel', () => {
       },
       async mutate(...args) {
         mutations.push(args);
+        if (args[0].endsWith('/changes/editors')) {
+          return {
+            path: args[2].path,
+            editors: [
+              { name: 'VS Code', url: 'vscode://file/project/scripts/app.js' },
+              { name: 'Cursor', url: 'cursor://file/project/scripts/app.js' },
+              { name: 'Zed', url: 'zed://file/project/scripts/app.js' },
+            ],
+          };
+        }
         return { message: 'Published' };
       },
       async confirm() { return accepted; },
@@ -135,6 +145,73 @@ describe('Studio Changes panel', () => {
     assert.isNotNull(panel.querySelector('button[title="scripts/app.js"]'));
     assert.include(panel.textContent, 'index.html');
     assert.equal(mutations.length, 0);
+  });
+
+  it('offers local editors only for the selected code file without launching on selection', async () => {
+    await open();
+    panel.querySelector('#changes-tab-code').click();
+    const disabled = panel.querySelector('#changes-code .changes-editor > summary');
+    assert.equal(disabled.getAttribute('aria-disabled'), 'true');
+    disabled.click();
+    assert.isFalse(disabled.parentElement.open);
+    const message = panel.querySelector('#changes-message');
+    message.value = 'Keep this commit draft';
+    panel.querySelector('[data-change-path="scripts/app.js"]').click();
+    await waitFor(() => panel.querySelector('#changes-diff h3'));
+    assert.isTrue(panel.querySelector('#changes-diff').open);
+    assert.equal(mutations.length, 0);
+    const dropdown = panel.querySelector('#changes-diff .changes-editor');
+    assert.equal(dropdown.querySelector('summary').getAttribute('aria-disabled'), 'false');
+    dropdown.querySelector('summary').click();
+    await waitFor(() => dropdown.querySelectorAll('a').length === 3);
+    assert.deepEqual(mutations, [['/studio/changes/editors', 'POST', { path: 'scripts/app.js' }]]);
+    assert.deepEqual([...dropdown.querySelectorAll('a')].map((link) => link.textContent), ['VS Code', 'Cursor', 'Zed']);
+    assert.include(dropdown.textContent, 'Requires the editor installed on this computer');
+    assert.equal(dropdown.querySelector('a').getAttribute('href'), 'vscode://file/project/scripts/app.js');
+    dropdown.querySelector('a').focus();
+    dropdown.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.isFalse(dropdown.open);
+    assert.equal(document.activeElement, dropdown.querySelector('summary'));
+    assert.isTrue(panel.querySelector('#changes-diff').open);
+    assert.equal(message.value, 'Keep this commit draft');
+    assert.equal(panel.querySelector('[data-change-path="scripts/app.js"]').getAttribute('aria-current'), 'true');
+    assert.isFalse(panel.querySelector('[data-publish="code"]').disabled);
+  });
+
+  it('disables local editors for deleted files and clears a disappeared selection on refresh', async () => {
+    state.code.files[0].status = 'deleted';
+    await open();
+    panel.querySelector('#changes-tab-code').click();
+    panel.querySelector('[data-change-path="scripts/app.js"]').click();
+    await waitFor(() => panel.querySelector('#changes-diff h3'));
+    const dropdown = panel.querySelector('#changes-diff .changes-editor');
+    assert.equal(dropdown.querySelector('summary').getAttribute('aria-disabled'), 'true');
+    assert.include(dropdown.querySelector('summary').title, 'Deleted');
+    dropdown.querySelector('summary').click();
+    assert.isFalse(dropdown.open);
+    assert.equal(mutations.length, 0);
+    panel.querySelector('#changes-diff').close();
+    state.code.files = [];
+    panel.querySelector('#changes-refresh').click();
+    await waitFor(() => !panel.querySelector('[data-change-path="scripts/app.js"]'));
+    assert.equal(panel.querySelector('#changes-code .changes-editor > summary').getAttribute('aria-disabled'), 'true');
+  });
+
+  it('shows local editor validation failures without changing the comparison or publishing gates', async () => {
+    await open();
+    panel.querySelector('#changes-tab-code').click();
+    panel.querySelector('[data-change-path="scripts/app.js"]').click();
+    await waitFor(() => panel.querySelector('#changes-diff h3'));
+    studio.mutate = async () => {
+      throw new Error('This file is not in the current code change set.');
+    };
+    const dropdown = panel.querySelector('#changes-diff .changes-editor');
+    dropdown.querySelector('summary').click();
+    await waitFor(() => dropdown.textContent.includes('not in the current code change set'));
+    assert.equal(dropdown.querySelectorAll('a').length, 0);
+    assert.isNotNull(panel.querySelector('#changes-diff pre'));
+    assert.isFalse(panel.querySelector('[data-publish="code"]').disabled);
+    assert.isFalse(panel.querySelector('[data-publish="content"]').disabled);
   });
 
   it('uses a dedicated Changes workspace and restores the mounted authoring pane on exit', async () => {
@@ -232,7 +309,7 @@ describe('Studio Changes panel', () => {
     assert.equal(contentFile.querySelector('button > svg').getBoundingClientRect().left
       - contentFolder.querySelector('svg:not(.tree-chevron)').getBoundingClientRect().left, 16);
     panel.querySelector('#changes-tab-code').click();
-    const codeFolder = panel.querySelector('#changes-code summary');
+    const codeFolder = panel.querySelector('#changes-code .change-folder summary');
     const codeFile = panel.querySelector('[data-change-path="blocks/cards.js"]').parentElement;
     assert.equal(codeFile.getBoundingClientRect().height, 32);
     assert.equal(codeFile.querySelector('button > svg').getBoundingClientRect().left

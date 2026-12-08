@@ -101,6 +101,7 @@ export function initChanges(studio) {
   });
   const expanded = new Map();
   const activeFiles = new Map();
+  let codeFiles = [];
   const markCurrent = (target, path) => {
     activeFiles.set(target, path);
     for (const row of list.querySelectorAll(`#changes-${target} .change-file`)) {
@@ -111,6 +112,13 @@ export function initChanges(studio) {
         button.setAttribute('aria-current', 'true');
       } else {
         button.removeAttribute('aria-current');
+      }
+    }
+    if (target === 'code') {
+      const current = panel.querySelector('#changes-code [data-code-editor]');
+      if (current) {
+        // eslint-disable-next-line no-use-before-define
+        current.replaceWith(editorDropdown(path));
       }
     }
   };
@@ -186,6 +194,77 @@ export function initChanges(studio) {
     element.className = 'hint';
     element.textContent = text;
     return element;
+  };
+  const editorDropdown = (file) => {
+    const selected = codeFiles.find((entry) => entry.path === file);
+    const unavailable = !selected || selected.status === 'deleted';
+    const dropdown = document.createElement('details');
+    dropdown.className = 'changes-editor';
+    dropdown.dataset.codeEditor = '';
+    const summary = document.createElement('summary');
+    summary.append(icon('code'), document.createTextNode('Open in editor'), icon('chevron-right'));
+    summary.setAttribute('aria-label', file ? `Open ${file} in a local editor` : 'Open selected code file in a local editor');
+    summary.setAttribute('aria-disabled', String(unavailable));
+    summary.title = `Open ${file} in an installed local application`;
+    if (unavailable) {
+      summary.title = selected ? 'Deleted files cannot be opened.' : 'Select a code file first.';
+    }
+    if (unavailable) {
+      summary.tabIndex = -1;
+    }
+    summary.addEventListener('click', (event) => {
+      if (unavailable) {
+        event.preventDefault();
+      }
+    });
+    const menu = document.createElement('div');
+    menu.className = 'changes-editor-options';
+    const status = hint(unavailable ? summary.title : 'Loading local editor links…');
+    status.setAttribute('role', 'status');
+    menu.append(status);
+    dropdown.append(summary, menu);
+    dropdown.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        dropdown.open = false;
+        summary.focus();
+      }
+    });
+    let loading = false;
+    dropdown.addEventListener('toggle', async () => {
+      if (!dropdown.open || unavailable || loading) {
+        return;
+      }
+      loading = true;
+      menu.replaceChildren(status);
+      status.textContent = 'Loading local editor links…';
+      try {
+        const result = await studio.mutate(`${studio.route}/changes/editors`, 'POST', { path: file });
+        if (!dropdown.isConnected) {
+          return;
+        }
+        status.textContent = 'Requires the editor installed on this computer. Your browser may ask permission.';
+        for (const editor of result.editors) {
+          if (!/^(vscode|cursor|zed):\/\/file\//.test(editor.url)) {
+            throw new Error('Unsupported local editor link.');
+          }
+          const link = document.createElement('a');
+          link.href = editor.url;
+          link.append(icon('code'), document.createTextNode(editor.name));
+          link.addEventListener('click', () => {
+            dropdown.open = false;
+          });
+          menu.append(link);
+        }
+      } catch (error) {
+        menu.replaceChildren(status);
+        status.textContent = error.message;
+      } finally {
+        loading = false;
+      }
+    });
+    return dropdown;
   };
   const selectedPaths = () => [...panel.querySelectorAll('[data-da-file]:checked')]
     .map((input) => input.dataset.daFile);
@@ -437,7 +516,8 @@ export function initChanges(studio) {
     close.addEventListener('click', () => {
       diff.close();
     });
-    diff.replaceChildren(close, hint('Loading saved-file comparison…'));
+    const editors = editorDropdown(file);
+    diff.replaceChildren(close, editors, hint('Loading saved-file comparison…'));
     diff.hidden = false;
     if (!diff.open) {
       diff.showModal();
@@ -449,7 +529,7 @@ export function initChanges(studio) {
       }
       const title = document.createElement('h3');
       title.textContent = result.path;
-      diff.replaceChildren(title, close);
+      diff.replaceChildren(title, close, editors);
       if (result.binary) {
         diff.append(hint('Binary file or large comparison. Review this file in your editor.'));
       } else {
@@ -466,7 +546,7 @@ export function initChanges(studio) {
       }
     } catch (error) {
       if (current === diffGeneration) {
-        diff.replaceChildren(close, hint(error.message));
+        diff.replaceChildren(close, editors, hint(error.message));
       }
     }
   };
@@ -582,6 +662,7 @@ export function initChanges(studio) {
         return;
       }
       authentication = state.authentication || authentication;
+      codeFiles = state.code.files;
       for (const details of list.querySelectorAll('[data-change-folder]')) {
         expanded.set(details.dataset.changeFolder, details.open);
       }
@@ -623,6 +704,9 @@ export function initChanges(studio) {
           context.append(destination);
         }
         section.append(context);
+        if (target === 'code') {
+          context.append(editorDropdown(activeFiles.get('code')));
+        }
         const actions = document.createElement('div');
         actions.className = 'changes-actions';
         actions.setAttribute('role', 'region');

@@ -23,6 +23,7 @@ import StudioPages from './StudioPages.js';
 import discoverAgents from './StudioAgents.js';
 import StudioAgentBridge from './StudioAgentBridge.js';
 import StudioChanges from './StudioChanges.js';
+import localEditors from './StudioLocalEditors.js';
 import StudioSites from './StudioSites.js';
 import StudioEds from './StudioEds.js';
 import StudioDeveloper from './StudioDeveloper.js';
@@ -81,6 +82,7 @@ const SHELL = `<!doctype html>
 <button id="redo" type="button" class="icon-button" data-icon="redo" data-tip="Redo (Ctrl Y / ⌘ Shift Z)" aria-label="Redo" disabled></button>
 <button id="reload" type="button" class="icon-button" data-icon="refresh" data-tip="Reload from disk" aria-label="Reload from disk"></button>
 <button id="save" type="button" class="primary" data-icon="save" data-tip="Save locally (Ctrl / ⌘ S)" aria-label="Save" disabled>Save</button>
+<div id="page-delivery"></div>
 </div></header>
 <main class="workspace-shell" id="studio-workspace" tabindex="-1">
 <div id="workspace-notice" class="workspace-notice" role="alert" hidden>
@@ -197,7 +199,7 @@ const SHELL = `<!doctype html>
 <button type="button" data-width="768" aria-pressed="false" data-icon="tablet" data-tip="Tablet" aria-label="Tablet"></button>
 <button type="button" data-width="390" aria-pressed="false" data-icon="mobile" data-tip="Mobile" aria-label="Mobile"></button></div>
 <button id="refresh-preview" type="button" class="icon-button" data-idle data-edit data-icon="refresh" data-tip="Refresh preview" aria-label="Refresh preview"></button>
-<a id="open-preview" class="icon-button" href="/" target="_blank" rel="noopener" data-icon="external" data-tip="Open in new tab" aria-label="Open in new tab"></a></div>
+<a id="open-preview" class="icon-button" target="_blank" rel="noopener" data-icon="external" data-tip="Open live page" aria-label="Open live page" hidden></a></div>
 <div class="preview-context"><span class="local-indicator" aria-hidden="true"></span><span id="preview-state">Saved content · local code</span></div>
 <div class="stage"><iframe id="preview" title="Rendered site preview" sandbox="allow-scripts allow-same-origin"></iframe></div>
 </section></div></main>
@@ -462,6 +464,9 @@ export default class ContentStudio {
     }));
     router.get('/changes/diff', asyncHandler(async (req, res) => {
       res.json(await this.changes.diff(req.query.target, req.query.path));
+    }));
+    router.post('/changes/editors', mutation, json, asyncHandler(async (req, res) => {
+      res.json(await localEditors(this.changes, req.body?.path));
     }));
     router.get('/changes/content/auth', asyncHandler(async (req, res) => {
       res.json(await this.changes.auth.snapshot());

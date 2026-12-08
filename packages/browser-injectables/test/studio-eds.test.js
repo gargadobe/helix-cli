@@ -56,6 +56,26 @@ describe('Studio EDS delivery controls', () => {
   });
   afterEach(() => frame.remove());
 
+  it('opens the current remote live page with an icon while retaining a fresh local embedded preview', async () => {
+    assert.isNotNull(control('preview').closest('#page-delivery'));
+    assert.isNull(doc.querySelector('.preview-context [data-eds-action]'));
+    const live = doc.querySelector('#open-preview');
+    assert.isFalse(live.hidden);
+    assert.equal(new URL(live.href).origin, 'https://main--site--org.aem.live');
+    assert.equal(new URL(live.href).pathname, new URL(doc.querySelector('#preview').src).pathname);
+    assert.equal(new URL(doc.querySelector('#preview').src).origin, window.location.origin);
+    const before = live.href;
+    doc.querySelector('#refresh-preview').click();
+    assert.notEqual(live.href, before);
+    assert.equal(new URL(live.href).origin, 'https://main--site--org.aem.live');
+    live.addEventListener('click', (event) => event.preventDefault());
+    const refreshed = live.href;
+    live.click();
+    assert.notEqual(live.href, refreshed);
+    assert.equal(live.textContent, '');
+    assert.equal(live.getAttribute('aria-label'), 'Open live page');
+  });
+
   it('updates EDS preview and loads a fresh remote and local page on every successful action', async () => {
     control('preview').click();
     await waitFor(() => popup.url && !control('preview').disabled);
@@ -70,6 +90,9 @@ describe('Studio EDS delivery controls', () => {
     assert.notEqual(doc.querySelector('#preview').src, local);
     const link = doc.querySelector('[data-eds-open]');
     assert.equal(link.href, popup.url);
+    assert.equal(link.textContent, '');
+    assert.isNotNull(link.querySelector('svg'));
+    assert.equal(link.getAttribute('aria-label'), 'Open EDS preview');
     link.addEventListener('click', (event) => event.preventDefault());
     link.click();
     assert.notEqual(link.href, popup.url);
@@ -86,6 +109,7 @@ describe('Studio EDS delivery controls', () => {
     assert.equal(frame.contentWindow.edsCalls[0].action, 'publish');
     assert.isTrue(frame.contentWindow.edsCalls[0].body.confirm);
     assert.equal(new URL(popup.url).origin, 'https://main--site--org.aem.live');
+    assert.equal(doc.querySelector('[data-eds-open]').getAttribute('aria-label'), 'Open live page');
   });
 
   it('blocks unsaved drafts and preserves edits made while an EDS request is running', async () => {

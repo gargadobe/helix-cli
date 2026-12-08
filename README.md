@@ -216,8 +216,14 @@ writing and refuses to overwrite a newer remote edit. Updating DA source does no
 invoke the EDS live-publish API. Code is committed and pushed separately to the
 current Git branch; use a feature branch when testing.
 
-For the **open page**, use **EDS Preview** and **Publish** in the local preview
-toolbar or **Changes → Content** after pushing its saved content to DA.
+In **Changes → Code**, select a changed file and use **Open in editor** to open it
+in VS Code, Cursor or Zed. The dropdown is also available in the code comparison.
+The chosen application must already be installed; your browser may ask permission
+to open its local protocol link. This does not install software, alter the file,
+commit or push. Deleted, unavailable and protected files cannot be opened this way.
+
+For the **open page**, use **EDS Preview** and **Publish** in the page header beside
+**Save**, or **Changes → Content**, after pushing its saved content to DA.
 EDS Preview fetches the latest DA source without changing live content.
 Publish requires a separate **Publish live** confirmation, refreshes EDS preview
 first, then publishes that version. It does not publish other pages or upload
@@ -225,8 +231,10 @@ local edits automatically. Saved changes that have not reached DA and unsaved
 browser drafts must be resolved first.
 
 Each successful action opens a fresh, cache-busted preview/live page and reloads
-the local preview without remounting the authoring editor. **Open fresh page**
-remains available if the browser blocks the new tab. DA uploads and manual local
+the local preview without remounting the authoring editor. A compact external-link
+icon remains available if the browser blocks the new tab. The preview header's
+external-link icon opens the remote live page, not localhost; the embedded
+preview continues to use local content and code. DA uploads and manual local
 preview refreshes also reload the local preview with a fresh URL.
 Existing Adobe credentials are reused; EDS permissions are checked separately
 from DA upload access. Start Studio with a canonical `aem.page`/`aem.live` URL

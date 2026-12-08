@@ -63,8 +63,11 @@ describe('Explicit Studio EDS delivery', () => {
   it('refuses to infer EDS identity from a custom domain or DA destination', async () => {
     project.proxyUrl = 'https://www.example.com/';
     assert.equal(service.configuration().available, false);
+    assert.equal(service.configuration().liveOrigin, 'https://www.example.com');
     await assert.rejects(service.run('preview', body), { status: 409 });
     assert.equal(fetch.callCount, 0);
+    project.proxyUrl = 'https://user:password@www.example.com/';
+    assert.equal(service.configuration().liveOrigin, undefined);
   });
 
   it('rejects unknown pages, wildcard paths and stale saved revisions without remote writes', async () => {

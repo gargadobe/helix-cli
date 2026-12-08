@@ -22,8 +22,9 @@ export default class StudioEds {
   }
 
   configuration() {
+    let source;
     try {
-      const source = new URL(this.project.proxyUrl);
+      source = new URL(this.project.proxyUrl);
       if (source.protocol !== 'https:' || source.username || source.password || source.port
         || source.hostname.split('.').length !== 3
         || !/\.(?:aem|hlx)\.(?:page|live)$/.test(source.hostname)) {
@@ -49,6 +50,8 @@ export default class StudioEds {
     } catch {
       return {
         available: false,
+        ...(source?.protocol === 'https:' && !source.username && !source.password && !source.port
+          ? { liveOrigin: source.origin } : {}),
         reason: 'Start Studio with the canonical EDS URL (--url https://main--site--org.aem.page). Custom domains and Git/DA names are not used to guess a publishing destination.',
       };
     }

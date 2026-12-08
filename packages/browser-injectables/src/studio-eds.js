@@ -9,6 +9,8 @@
  * OF ANY KIND, either express or implied. See the License for the specific language
  * governing permissions and limitations under the License.
  */
+import { icon } from './studio-icons.js';
+
 export function createEdsActions() {
   const region = document.createElement('div');
   region.className = 'eds-actions';
@@ -27,7 +29,10 @@ export function createEdsActions() {
   }
   const open = document.createElement('a');
   open.dataset.edsOpen = '';
-  open.textContent = 'Open fresh page';
+  open.className = 'icon-button';
+  open.setAttribute('aria-label', 'Open EDS preview');
+  open.dataset.tip = 'Open EDS preview';
+  open.append(icon('external'));
   open.target = '_blank';
   open.rel = 'noopener';
   open.hidden = true;
@@ -36,7 +41,7 @@ export function createEdsActions() {
 }
 
 export function initEds(studio) {
-  const context = document.querySelector('.preview-context');
+  const context = document.querySelector('#page-delivery');
   if (!context) {
     return;
   }
@@ -46,6 +51,17 @@ export function initEds(studio) {
   let running;
   let resultPage;
   const update = () => {
+    const live = document.querySelector('#open-preview');
+    if (live) {
+      live.hidden = !configuration.liveOrigin || !studio.pagePath;
+      if (!live.hidden) {
+        const url = new URL(studio.pagePath, configuration.liveOrigin);
+        url.searchParams.set('_studio', window.crypto.randomUUID());
+        live.href = url.href;
+      } else {
+        live.removeAttribute('href');
+      }
+    }
     for (const button of document.querySelectorAll('[data-eds-action]')) {
       const blocked = busy || studio.dirty || !studio.pagePath || !configuration.available;
       button.dataset.blocked = String(blocked);
@@ -61,6 +77,9 @@ export function initEds(studio) {
       link.hidden = !resultPage || resultPage.path !== studio.pagePath;
       if (!link.hidden) {
         link.href = resultPage.url;
+        const label = resultPage.action === 'publish' ? 'Open live page' : 'Open EDS preview';
+        link.setAttribute('aria-label', label);
+        link.dataset.tip = label;
       }
     }
     for (const label of document.querySelectorAll('[data-eds-page]')) {
@@ -68,7 +87,7 @@ export function initEds(studio) {
     }
   };
   document.addEventListener('click', async (event) => {
-    const link = event.target.closest('[data-eds-open]');
+    const link = event.target.closest('[data-eds-open], #open-preview');
     if (link && !link.hidden) {
       const url = new URL(link.href);
       url.searchParams.set('_studio', window.crypto.randomUUID());
@@ -120,14 +139,14 @@ export function initEds(studio) {
       url.search = '';
       url.hash = '';
       url.searchParams.set('_studio', window.crypto.randomUUID());
-      resultPage = { path: page.path, url: url.href };
+      resultPage = { path: page.path, url: url.href, action };
       if (popup && !popup.closed) {
         popup.location.replace(url.href);
       }
       if (studio.pagePath === page.path) {
         studio.refreshPreview();
       }
-      studio.message(`${result.message} A fresh page is available via “Open fresh page”.`);
+      studio.message(result.message);
     } catch (error) {
       popup?.close();
       studio.message(error.message, true);
@@ -136,7 +155,7 @@ export function initEds(studio) {
       update();
     }
   });
-  for (const event of ['page', 'dirty', 'saved', 'changes-refreshed']) {
+  for (const event of ['page', 'dirty', 'saved', 'changes-refreshed', 'preview-refreshed']) {
     studio.on(event, update);
   }
   studio.request(`${studio.route}/eds`).then((result) => {

@@ -4,6 +4,7 @@
   <form id="page-form"><input id="page-path"><button>Open</button></form>
   <button id="save" disabled>Save locally</button><button id="reload" data-tip="Reload from disk">Reload latest</button>
   <button id="undo" disabled>Undo</button><button id="redo" disabled>Redo</button><span id="state"></span>
+  <div id="page-delivery"></div>
   <span id="project-name"></span><code id="document-path"></code><span id="preview-state"></span>
   <div id="workspace-notice" role="alert" hidden><span id="notice-message"></span><button id="dismiss-notice">Dismiss</button></div>
   <nav role="tablist" class="rail">
@@ -50,6 +51,8 @@
   <div id="format-bar"><button data-command="bold">Bold</button><button data-command="createLink">Add link</button><button data-command="removeFormat">Clear formatting</button><select id="format-block"><option value="">Text style</option><option value="h2">Heading 2</option></select></div>
   <p id="status"></p><iframe id="document" sandbox="allow-same-origin allow-scripts"></iframe>
   </section>
+  <button id="refresh-preview">Refresh preview</button>
+  <a id="open-preview" class="icon-button" target="_blank" rel="noopener" aria-label="Open live page" hidden></a>
   <div class="preview-context"></div><iframe id="preview"></iframe>
   <script type="module">
     window.model = {

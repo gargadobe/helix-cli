@@ -183,10 +183,7 @@ function refreshPreview() {
   const fresh = new URL(pagePath, window.location.origin);
   fresh.searchParams.set('_studio', window.crypto.randomUUID());
   previewFrame.src = fresh.href;
-  const open = $('#open-preview');
-  if (open) {
-    open.href = fresh.href;
-  }
+  emit('preview-refreshed');
 }
 
 function cleanHtml() {
