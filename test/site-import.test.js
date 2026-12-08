@@ -20,7 +20,9 @@ import esmock from 'esmock';
 import sinon from 'sinon';
 import { once } from 'events';
 import { UnsecuredJWT } from 'jose';
-import importSiteContent, { readSiteSource, askSiteSource, readImportBaseline } from '../src/content/site-import.js';
+import importSiteContent, {
+  readSiteSource, askSiteSource, readImportBaseline, readImportedContent,
+} from '../src/content/site-import.js';
 import { resetContext } from '../src/fetch-utils.js';
 import { getSiteTokenFromFile, saveSiteTokenToFile } from '../src/config/config-utils.js';
 import CloneCommand from '../src/content/clone.cmd.js';
@@ -132,6 +134,26 @@ describe('Existing EDS sitemap content import', () => {
     assert.deepEqual(await readImportBaseline(root, ['index.html']), baseline);
     assert.equal(requests.length, count);
     assert.equal(requests.some((request) => request.authorization), false);
+  });
+
+  it('retains the original imported HTML for edit comparisons without needing DA markup', async () => {
+    await run();
+    const original = await read('index.html');
+    await fs.promises.writeFile(file('index.html'), '<main><div>Only my edit</div></main>');
+    routes.set('/index.plain.html', { status: 503 });
+    const count = requests.length;
+    assert.equal(await readImportedContent(root, 'index.html'), original);
+    assert.equal(requests.length, count);
+    assert.equal(await readImportedContent(root, 'new.html'), null);
+  });
+
+  it('does not use a newer HTTP page as the original edit baseline', async () => {
+    await run();
+    const manifest = JSON.parse(await read('.aem-studio.json'));
+    await fs.promises.unlink(file(`.aem-studio-baselines/${manifest.files['index.html']}.html`));
+    routes.set('/index.plain.html', { body: page('Remote content changed') });
+    assert.equal(await readImportedContent(root, 'index.html'), null);
+    assert.match(await read('index.html'), /Home/);
   });
 
   it('reports failed pages and can retry them while preserving successful pages', async () => {

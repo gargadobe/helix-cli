@@ -308,6 +308,11 @@ a.icon-button { text-decoration: none; }
 .pane.comparing > :not(.content-comparison) { display: none; }
 .content-comparison { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .content-comparison[hidden] { display: none; }
+.comparison-basis { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--space-sm); padding: var(--space-sm) var(--space-md) 0; font-size: 12px; }
+.comparison-basis[hidden] { display: none; }
+.comparison-basis select { max-width: 100%; }
+.comparison-scope { flex: none; margin: 0; padding: var(--space-sm) var(--space-md); font-size: 12px; color: var(--gray-600); }
+.comparison-scope:empty { display: none; }
 .comparison-context { display: flex; flex-wrap: wrap; gap: var(--space-xs) var(--space-md); padding: var(--space-sm) var(--space-md); border-bottom: 1px solid var(--gray-200); font-size: 12px; color: var(--gray-600); }
 .comparison-context strong { color: var(--gray-800); overflow-wrap: anywhere; min-width: 0; }
 .comparison-toolbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--space-xs); padding: var(--space-sm) var(--space-md); border-bottom: 1px solid var(--gray-200); }
@@ -338,7 +343,12 @@ a.icon-button { text-decoration: none; }
 .comparison-authoring [data-comparison-change="removed"] { background: var(--negative-subtle); box-shadow: -3px 0 var(--negative); text-decoration: line-through; text-decoration-color: var(--negative); }
 .comparison-authoring [data-comparison-active] { outline: 2px solid var(--accent); outline-offset: 3px; }
 .comparison-authoring [data-comparison-link] { text-decoration: underline dotted; }
+.workspace.reviewing-changes { grid-template-columns: 64px var(--studio-sidebar, 300px) minmax(0, 1fr); }
+.workspace.reviewing-changes > .pane:not(:last-child) { display: none; }
+.workspace.reviewing-changes > .pane:last-child { display: flex; }
+.studio:has(.workspace.reviewing-changes) .view-switch { display: none; }
 @media (max-width: 760px) {
+  .workspace.reviewing-changes { grid-template-columns: 64px minmax(0, 1fr); }
   .comparison-columns { grid-template-columns: minmax(0, 1fr); overflow: auto; }
   .comparison-version { min-height: 280px; border-right: 0; border-bottom: 1px solid var(--gray-200); }
   .comparison-version iframe { min-height: 280px; }

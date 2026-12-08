@@ -151,15 +151,19 @@ are excluded from the change count using their saved import hashes, independentl
 of whether they have ever been uploaded to DA. Selecting a file can read its DA
 source but never uploads it or skips the explicit upload review.
 
-Content comparisons use the
-right Preview pane to show read-only **DA source** and **Saved locally** authoring
-views side by side, with removed/previous content in red and added/new content in
-green. Change counts and **Previous change** / **Next change** locate authored
+Changes hides the authoring editor and expands the review workspace. Content
+comparisons show read-only authoring views side by side, with removed/previous
+content in red and added/new content in green. **Your edits** compares against a
+verified snapshot from import or the last upload, avoiding unrelated differences
+introduced by HTTP import transformations. Choose **DA source** for the full
+remote-source comparison; this is also the fallback when no verified snapshot is
+available. Uploads still send the full saved document, not a semantic patch.
+Change counts and **Previous change** / **Next change** locate authored
 edits, including links, images and block structure. An unloaded DA baseline offers
 **Review DA version**; this selects the file and reviews it with the current
 selection without uploading anything. Unsaved editor changes are explicitly
 excluded until saved. Highlights cover authored body content, not HTML metadata.
-Choose **Back to preview** to restore the site preview without replacing an
+Choose **Back to preview** to return to Pages and restore the preview without replacing an
 unsaved editor draft. Code comparisons remain source-based; the
 Code tab contains the Git commit message and push action. Publishing controls
 stay separate from the scrolling file tree. Content selections survive refresh,

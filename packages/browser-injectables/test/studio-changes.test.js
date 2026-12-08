@@ -131,6 +131,27 @@ describe('Studio Changes panel', () => {
     assert.equal(mutations.length, 0);
   });
 
+  it('uses a dedicated Changes workspace and restores the mounted authoring pane on exit', async () => {
+    const workspace = document.createElement('main');
+    workspace.className = 'workspace';
+    const editor = document.createElement('iframe');
+    editor.title = 'Preserved authoring draft';
+    workspace.append(editor);
+    panel.replaceWith(workspace);
+    workspace.append(panel);
+    try {
+      await open();
+      assert.isTrue(workspace.classList.contains('reviewing-changes'));
+      assert.include(panel.querySelector('.content-comparison').textContent, 'Select a changed file');
+      events.get('tab')('pages');
+      assert.isFalse(workspace.classList.contains('reviewing-changes'));
+      assert.isTrue(panel.querySelector('.content-comparison').hidden);
+      assert.equal(workspace.firstElementChild, editor);
+    } finally {
+      workspace.replaceWith(panel);
+    }
+  });
+
   it('switches independent tabs with the keyboard and keeps the commit message in Code', async () => {
     await open();
     const content = panel.querySelector('#changes-tab-content');
@@ -349,6 +370,34 @@ describe('Studio Changes panel', () => {
     previous.click();
     assert.equal(before.querySelector('[data-comparison-active]').textContent, 'Removed paragraph');
     assert.equal(mutations.length, 0);
+  });
+
+  it('shows only an inserted word against the import snapshot and keeps full DA comparison explicit', async () => {
+    const heading = 'Congrats, you are ready to go!';
+    const context = '<p>Unchanged context</p>'.repeat(30);
+    diffResult.before = `<main><div>${context}<h1>${heading}</h1><p>DA representation</p><p><br></p></div></main>`;
+    diffResult.localBefore = `<main><div>${context}<h1>${heading}</h1><p>Imported representation</p></div></main>`;
+    diffResult.localBaseline = 'Originally imported version';
+    diffResult.after = diffResult.localBefore.replace('go!', 'go neeraj!');
+    await open();
+    panel.querySelector('#changes-content .change-files button').click();
+    await waitFor(() => panel.querySelectorAll('.content-comparison iframe')[1]?.contentDocument?.querySelector('[data-comparison-change]'));
+    let frames = panel.querySelectorAll('.content-comparison iframe');
+    assert.equal(panel.querySelector('.comparison-summary').textContent, 'Added 1');
+    assert.isNull(frames[0].contentDocument.querySelector('[data-comparison-change]'));
+    assert.equal(frames[1].contentDocument.querySelector('[data-comparison-change]').textContent.trim(), 'neeraj');
+    assert.equal(frames[1].contentDocument.querySelectorAll('[data-comparison-change]').length, 1);
+    assert.equal(frames[0].contentDocument.querySelector('h1').textContent, heading);
+    await waitFor(() => [...frames].every((frame) => frame.contentWindow.scrollY > 0));
+    const baseline = panel.querySelector('[aria-label="Comparison baseline"]');
+    assert.equal(baseline.value, 'local');
+    baseline.value = 'da';
+    baseline.dispatchEvent(new Event('change'));
+    await waitFor(() => panel.querySelector('.comparison-scope').textContent.includes('Full DA'));
+    frames = panel.querySelectorAll('.content-comparison iframe');
+    await waitFor(() => frames[0]?.contentDocument?.querySelector('p'));
+    assert.include(frames[0].contentDocument.body.textContent, 'DA representation');
+    assert.include(panel.querySelector('.comparison-summary').textContent, 'Updated 1');
   });
 
   it('compares link destinations, formatting and image alternatives as authored changes', async () => {
@@ -667,7 +716,7 @@ describe('Studio Changes panel', () => {
     panel.querySelector('[data-da-file="nav.html"]').click();
     await waitFor(() => panel.querySelector('.comparison-context').textContent.includes('index.html'));
     panel.querySelector('[data-da-file="index.html"]').click();
-    assert.isTrue(panel.querySelector('.content-comparison').hidden);
+    assert.include(panel.querySelector('.content-comparison').textContent, 'Select a changed file');
     assert.equal(mutations.length, 0);
   });
 

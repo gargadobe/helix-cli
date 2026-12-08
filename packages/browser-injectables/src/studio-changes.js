@@ -124,6 +124,8 @@ export function initChanges(studio) {
     const selected = list.querySelector('[data-da-file]:checked')?.dataset.daFile;
     if (target === 'content' && selected) {
       comparison?.show(selected);
+    } else if (document.querySelector('.workspace')?.classList.contains('reviewing-changes')) {
+      comparison?.empty();
     }
   };
   for (const [target, title] of [['content', 'Content'], ['code', 'Code']]) {
@@ -401,7 +403,7 @@ export function initChanges(studio) {
       await comparison.show(file);
       return;
     }
-    comparison?.close(false);
+    comparison?.empty('Select a code file to review its saved changes.');
     const current = diffGeneration;
     const close = document.createElement('button');
     close.type = 'button';
@@ -508,7 +510,7 @@ export function initChanges(studio) {
           if (remaining) {
             await showDiff('content', remaining);
           } else {
-            comparison.close(false);
+            comparison.empty();
           }
         }
       });
@@ -664,7 +666,11 @@ export function initChanges(studio) {
         comparison?.show(selected, revealSelection);
       } else if (comparison?.file && !state.content.files
         .some((file) => file.path === comparison.file)) {
-        comparison.close(false);
+        comparison.empty();
+      }
+      if (!comparison?.file && document.querySelector('.workspace')?.classList.contains('reviewing-changes')) {
+        comparison?.empty(state[activeTab].files.length
+          ? 'Select a changed file to review its differences.' : 'No saved changes in this tab.');
       }
       revealSelection = false;
     } catch (error) {
@@ -698,9 +704,15 @@ export function initChanges(studio) {
     }
   });
   studio.on('tab', (name) => {
+    document.querySelector('.workspace')?.classList.toggle('reviewing-changes', name === 'changes');
     if (name === 'changes') {
+      if (!comparison?.file) {
+        comparison?.empty('Loading saved changes…');
+      }
       revealSelection = true;
       refreshIfVisible();
+    } else {
+      comparison?.close(false);
     }
   });
   studio.on('change', updateDraft);
@@ -710,7 +722,11 @@ export function initChanges(studio) {
     comparison?.refresh();
   });
   studio.on('page', () => {
-    comparison?.close(false);
+    if (document.querySelector('.workspace')?.classList.contains('reviewing-changes')) {
+      comparison?.empty();
+    } else {
+      comparison?.close(false);
+    }
     refreshIfVisible();
   });
   studio.on('project-changed', () => {

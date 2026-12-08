@@ -22,7 +22,9 @@ import {
 } from '../content/da-api.js';
 import { getValidToken } from '../content/da-auth.js';
 import StudioDaAuth from './StudioDaAuth.js';
-import { readImportBaseline } from '../content/site-import.js';
+import {
+  readImportBaseline, readImportedContent, readContentBaseline, saveContentBaseline,
+} from '../content/site-import.js';
 
 const execute = promisify(execFile);
 const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
@@ -483,7 +485,18 @@ export default class StudioChanges {
     }
     const local = await this.local(directory, file);
     const after = local?.toString('utf8') || '';
-    if (before.includes('\0') || after.includes('\0') || before.length + after.length > 256000) {
+    let localBefore = null;
+    let localBaseline;
+    if (target === 'content' && state.mode === 'http') {
+      const config = await this.httpConfig();
+      const uploaded = Object.hasOwn(config?.synced || {}, file);
+      localBefore = uploaded
+        ? await readContentBaseline(this.directory, config.synced[file])
+        : await readImportedContent(this.directory, file);
+      localBaseline = uploaded ? 'Last uploaded local version' : 'Originally imported version';
+    }
+    if (before.includes('\0') || after.includes('\0') || localBefore?.includes('\0')
+      || Math.max(before.length, localBefore?.length || 0) + after.length > 256000) {
       return { path: file, binary: true };
     }
     let baseline = 'Last local commit';
@@ -502,7 +515,9 @@ export default class StudioChanges {
       after,
       baseline,
       ...(target === 'content' ? {
-        beforeState, afterState: local ? 'present' : 'missing',
+        beforeState,
+        afterState: local ? 'present' : 'missing',
+        ...(localBefore !== null ? { localBefore, localBaseline } : {}),
       } : {}),
     };
   }
@@ -618,6 +633,11 @@ export default class StudioChanges {
     }
     for (const file of pending) {
       config.synced[file.path] = file.hash;
+      if (file.local !== null) {
+        // Keep visual edit history without making an optional cache a publishing gate.
+        // eslint-disable-next-line no-await-in-loop
+        await saveContentBaseline(this.directory, file.local).catch(() => {});
+      }
     }
     await this.saveHttpConfig(config);
     this.contentReview = null;

@@ -96,10 +96,10 @@ function contentChanges(before, after) {
     if (left && right) {
       kind = 'updated';
     }
-    changes.push(kind);
     if (left?.nodeType === 3 && right?.nodeType === 3) {
-      const a = left.textContent.match(/\s+|[^\s]+/g) || [];
-      const b = right.textContent.match(/\s+|[^\s]+/g) || [];
+      const tokensOf = (text) => text.match(/\s+|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu) || [];
+      const a = tokensOf(left.textContent);
+      const b = tokensOf(right.textContent);
       let start = 0;
       let end = 0;
       while (start < Math.min(a.length, b.length) && a[start] === b[start]) {
@@ -109,10 +109,19 @@ function contentChanges(before, after) {
         && a[a.length - end - 1] === b[b.length - end - 1]) {
         end += 1;
       }
+      if (a.length === start + end) {
+        kind = 'added';
+      } else if (b.length === start + end) {
+        kind = 'removed';
+      }
       for (const [node, tokens, side] of [[left, a, 'removed'], [right, b, 'added']]) {
         const highlight = document.createElement('span');
         highlight.textContent = tokens.slice(start, tokens.length - end).join('');
-        mark(highlight, side, id);
+        if (highlight.textContent) {
+          mark(highlight, side, id);
+        } else {
+          highlight.dataset.comparisonAnchor = String(id);
+        }
         node.replaceWith(
           document.createTextNode(tokens.slice(0, start).join('')),
           highlight,
@@ -127,6 +136,7 @@ function contentChanges(before, after) {
         mark(right, 'added', id);
       }
     }
+    changes.push(kind);
   };
   const compare = (left, right) => {
     if (!left || !right || left.nodeType !== 1 || right.nodeType !== 1
@@ -242,6 +252,22 @@ export function createContentComparison(studio, reviewFile) {
   };
   updateDraft();
   context.append(pathname, notice);
+  const basisLabel = document.createElement('label');
+  basisLabel.className = 'comparison-basis';
+  basisLabel.textContent = 'Compare';
+  const basis = document.createElement('select');
+  basis.setAttribute('aria-label', 'Comparison baseline');
+  for (const [value, text] of [['local', 'Your edits'], ['da', 'DA source']]) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = text;
+    basis.append(option);
+  }
+  basisLabel.append(basis);
+  basisLabel.hidden = true;
+  const scope = document.createElement('p');
+  scope.className = 'comparison-scope';
+  scope.setAttribute('role', 'status');
   const toolbar = document.createElement('div');
   toolbar.className = 'comparison-toolbar';
   const summary = document.createElement('p');
@@ -262,7 +288,7 @@ export function createContentComparison(studio, reviewFile) {
   toolbar.hidden = true;
   const columns = document.createElement('div');
   columns.className = 'comparison-columns';
-  region.append(header, context, toolbar, columns);
+  region.append(header, context, basisLabel, scope, toolbar, columns);
   pane.append(region);
   let generation = 0;
   let activeFile;
@@ -280,7 +306,7 @@ export function createContentComparison(studio, reviewFile) {
       for (const element of doc.querySelectorAll('[data-comparison-id]')) {
         element.toggleAttribute('data-comparison-active', element.dataset.comparisonId === String(selected));
       }
-      const target = doc.querySelector(`[data-comparison-id="${selected}"]`);
+      const target = doc.querySelector(`[data-comparison-id="${selected}"], [data-comparison-anchor="${selected}"]`);
       if (target) {
         frame.contentWindow.scrollTo({
           top: Math.max(0, target.getBoundingClientRect().top
@@ -314,7 +340,12 @@ export function createContentComparison(studio, reviewFile) {
       opener.focus({ preventScroll: true });
     }
   };
-  closeButton.addEventListener('click', () => close());
+  closeButton.addEventListener('click', () => {
+    close();
+    const pages = document.querySelector('#tab-pages');
+    pages?.click();
+    pages?.focus({ preventScroll: true });
+  });
   const status = (text) => {
     const message = document.createElement('p');
     message.className = 'comparison-empty';
@@ -372,6 +403,9 @@ export function createContentComparison(studio, reviewFile) {
   const show = async (file, focus = true) => {
     generation += 1;
     const current = generation;
+    if (activeFile !== file) {
+      basis.value = 'local';
+    }
     activeFile = file;
     if (focus) {
       opener = document.activeElement;
@@ -379,6 +413,8 @@ export function createContentComparison(studio, reviewFile) {
     pathname.textContent = file;
     updateDraft();
     toolbar.hidden = true;
+    basisLabel.hidden = true;
+    scope.textContent = '';
     changes = [];
     selected = 0;
     region.hidden = false;
@@ -401,9 +437,18 @@ export function createContentComparison(studio, reviewFile) {
       if (result.binary) {
         columns.replaceChildren(status('This file cannot be shown as an authoring document. Review it in your editor.'));
       } else {
-        const beforeState = result.beforeState || (result.before ? 'present' : 'unavailable');
+        const hasLocal = typeof result.localBefore === 'string';
+        const local = hasLocal && basis.value === 'local';
+        basisLabel.hidden = !hasLocal;
+        scope.textContent = local
+          ? 'Your edits since import or the last upload. DA source may also differ because HTTP import transforms HTML.'
+          : 'Full DA source comparison, including HTTP import transformations.';
+        let beforeState = result.beforeState || (result.before ? 'present' : 'unavailable');
+        if (local) {
+          beforeState = 'present';
+        }
         const afterState = result.afterState || (result.after ? 'present' : 'missing');
-        const before = authoringBody(result.before, file);
+        const before = authoringBody(local ? result.localBefore : result.before, file);
         const after = authoringBody(result.after, file);
         const comparable = ['present', 'missing'].includes(beforeState);
         if (comparable) {
@@ -431,8 +476,8 @@ export function createContentComparison(studio, reviewFile) {
         toolbar.hidden = false;
         columns.replaceChildren(
           version(
-            'DA source',
-            result.baseline,
+            local ? 'Before your edits' : 'DA source',
+            local ? result.localBaseline : result.baseline,
             before,
             beforeState,
             file,
@@ -463,9 +508,23 @@ export function createContentComparison(studio, reviewFile) {
       }
     }
   };
+  basis.addEventListener('change', () => show(activeFile, false));
+  const empty = (text = 'Select a changed file to review its differences.') => {
+    close(false);
+    pane.classList.add('comparing');
+    region.hidden = false;
+    region.setAttribute('aria-busy', 'false');
+    pathname.textContent = 'Saved changes';
+    toolbar.hidden = true;
+    basisLabel.hidden = true;
+    scope.textContent = '';
+    updateDraft();
+    columns.replaceChildren(status(text));
+  };
   return {
     show,
     close,
+    empty,
     updateDraft,
     get file() { return activeFile; },
     refresh: () => activeFile && show(activeFile, false),

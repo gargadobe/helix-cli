@@ -282,6 +282,70 @@ function siteReader(origin, siteToken, allowInsecure) {
   return fetchText;
 }
 
+export async function saveContentBaseline(directory, html) {
+  const hash = digest(html);
+  const cache = path.join(directory, CONTENT_DIR, '.aem-studio-baselines');
+  await fs.mkdir(cache, { mode: 0o700 }).catch((error) => {
+    if (error.code !== 'EEXIST') {
+      throw error;
+    }
+  });
+  const info = await stat(cache);
+  if (!info?.isDirectory() || info.isSymbolicLink()) {
+    throw Error('Studio baselines must be a local directory.');
+  }
+  await fs.writeFile(path.join(cache, `${hash}.html`), html, { flag: 'wx', mode: 0o600 })
+    .catch((error) => {
+      if (error.code !== 'EEXIST') {
+        throw error;
+      }
+    });
+  return hash;
+}
+
+export async function readContentBaseline(directory, hash) {
+  if (!/^[a-f0-9]{64}$/.test(hash || '')) {
+    return null;
+  }
+  const cache = path.join(directory, CONTENT_DIR, '.aem-studio-baselines');
+  const root = await stat(cache);
+  if (!root || root.isSymbolicLink() || !root.isDirectory()) {
+    return null;
+  }
+  const file = path.join(cache, `${hash}.html`);
+  const info = await stat(file);
+  if (!info?.isFile() || info.isSymbolicLink() || info.size > 8 * 1024 * 1024) {
+    return null;
+  }
+  const bytes = await fs.readFile(file).catch(() => null);
+  return bytes && digest(bytes) === hash ? bytes.toString('utf8') : null;
+}
+
+export async function readImportedContent(directory, file) {
+  const manifest = await readSiteManifest(directory);
+  const hash = manifest?.files?.[file];
+  if (!hash) {
+    return null;
+  }
+  const cached = await readContentBaseline(directory, hash);
+  if (cached !== null) {
+    return cached;
+  }
+  try {
+    const html = authoringHtml(
+      await siteReader(manifest.source)(`/${file.slice(0, -5)}.plain.html`, HTML_LIMIT),
+      new URL(file, manifest.source).href,
+    );
+    if (digest(html) === hash) {
+      await saveContentBaseline(directory, html);
+      return html;
+    }
+  } catch {
+    // A changed or unavailable source must never replace a verified edit baseline.
+  }
+  return null;
+}
+
 export async function readImportBaseline(directory, candidates) {
   const manifest = await readSiteManifest(directory);
   if (!manifest || manifest.files) {
@@ -296,7 +360,7 @@ export async function readImportBaseline(directory, candidates) {
         await fetchText(`/${file.slice(0, -5)}.plain.html`, HTML_LIMIT),
         new URL(file, manifest.source).href,
       );
-      files[file] = digest(html);
+      files[file] = await saveContentBaseline(directory, html);
     } catch {
       // Unknown baselines stay unverified; no authentication or content overwrite.
     }
@@ -361,7 +425,7 @@ export default async function importSiteContent({
               await fetchText(`/${file.slice(0, -5)}.plain.html`, HTML_LIMIT),
               new URL(file, origin).href,
             );
-            files[file] = digest(html);
+            files[file] = await saveContentBaseline(directory, html);
           } catch {
             // Preserve existing content even when its old source is unavailable.
           }
@@ -372,7 +436,7 @@ export default async function importSiteContent({
       const plain = `/${file.slice(0, -5)}.plain.html`;
       const html = authoringHtml(await fetchText(plain, HTML_LIMIT), new URL(file, origin).href);
       if (await writePage(directory, file, html)) {
-        files[file] = digest(html);
+        files[file] = await saveContentBaseline(directory, html);
         imported += 1;
       } else {
         skipped += 1;

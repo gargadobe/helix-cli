@@ -352,6 +352,12 @@ describe('Studio saved changes and publishing', function tests() {
     assert.deepEqual((await changes.content()).files.map((file) => file.path), ['index.html']);
     const connection = await fs.readFile(path.join(content, '.aem-studio-da.json'), 'utf8');
     assert.doesNotMatch(connection, /test-token|access_token/);
+    const uploaded = await fs.readFile(path.join(content, paths[0]), 'utf8');
+    await fs.writeFile(path.join(content, paths[0]), '<body>A subsequent local edit</body>');
+    const comparison = await changes.diff('content', paths[0]);
+    assert.equal(comparison.localBefore, uploaded);
+    assert.equal(comparison.localBaseline, 'Last uploaded local version');
+    assert.equal(comparison.beforeState, 'missing');
   });
 
   it('rejects remote edits or local edits made after the explicit DA comparison', async () => {
