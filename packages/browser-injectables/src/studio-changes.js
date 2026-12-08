@@ -74,10 +74,27 @@ export function initChanges(studio) {
   const message = panel.querySelector('#changes-message');
   const messageLabel = message.closest('label') || message;
   messageLabel.remove();
-  const comparison = createContentComparison(studio);
+  const comparison = createContentComparison(studio, (file) => {
+    const checkbox = [...panel.querySelectorAll('[data-da-file]')]
+      .find((input) => input.dataset.daFile === file);
+    const review = panel.querySelector('[data-da-action="review"]');
+    if (!checkbox || !review) {
+      studio.message('Connect DA publishing in Changes before reviewing its source.', true);
+      return;
+    }
+    if (!checkbox.checked) {
+      checkbox.click();
+    }
+    if (review.disabled) {
+      studio.message('Save your document and finish Adobe sign-in before reviewing DA source.', true);
+      return;
+    }
+    review.click();
+  });
   const expanded = new Map();
   const selectedContent = new Set();
   let selectionInitialized = false;
+  let revealSelection = false;
   let authExpanded = false;
   let progress = '';
   const tabs = document.createElement('div');
@@ -103,6 +120,10 @@ export function initChanges(studio) {
     }
     for (const section of list.children) {
       section.hidden = section.id !== `changes-${target}`;
+    }
+    const selected = list.querySelector('[data-da-file]:checked')?.dataset.daFile;
+    if (target === 'content' && selected) {
+      comparison?.show(selected);
     }
   };
   for (const [target, title] of [['content', 'Content'], ['code', 'Code']]) {
@@ -143,6 +164,7 @@ export function initChanges(studio) {
   const selectedPaths = () => [...panel.querySelectorAll('[data-da-file]:checked')]
     .map((input) => input.dataset.daFile);
   const updateDraft = () => {
+    comparison?.updateDraft();
     panel.querySelector('#changes-draft').hidden = !studio.dirty;
     const publish = panel.querySelector('[data-publish="content"]');
     if (publish) {
@@ -478,6 +500,18 @@ export function initChanges(studio) {
       checkbox.setAttribute('aria-label', `Select ${file.path} for DA review`);
       checkbox.checked = selectedContent.has(file.path);
       checkbox.disabled = busy;
+      checkbox.addEventListener('change', async () => {
+        if (checkbox.checked) {
+          await showDiff('content', file.path);
+        } else if (comparison?.file === file.path) {
+          const remaining = selectedPaths()[0];
+          if (remaining) {
+            await showDiff('content', remaining);
+          } else {
+            comparison.close(false);
+          }
+        }
+      });
       label.append(checkbox);
       item.append(label);
     }
@@ -625,6 +659,14 @@ export function initChanges(studio) {
       renderAuth();
       pollAuth();
       updateDraft();
+      const selected = selectedPaths()[0];
+      if (activeTab === 'content' && selected && (revealSelection || !comparison?.file)) {
+        comparison?.show(selected, revealSelection);
+      } else if (comparison?.file && !state.content.files
+        .some((file) => file.path === comparison.file)) {
+        comparison.close(false);
+      }
+      revealSelection = false;
     } catch (error) {
       if (current === generation) {
         studio.message(error.message, true);
@@ -657,6 +699,7 @@ export function initChanges(studio) {
   });
   studio.on('tab', (name) => {
     if (name === 'changes') {
+      revealSelection = true;
       refreshIfVisible();
     }
   });

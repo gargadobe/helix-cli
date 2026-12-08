@@ -22,6 +22,7 @@ import {
 } from '../content/da-api.js';
 import { getValidToken } from '../content/da-auth.js';
 import StudioDaAuth from './StudioDaAuth.js';
+import { readImportBaseline } from '../content/site-import.js';
 
 const execute = promisify(execFile);
 const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
@@ -294,17 +295,26 @@ export default class StudioChanges {
     const directory = path.join(this.directory, 'content');
     const config = await this.httpConfig();
     const pages = await this.pages.files();
+    const pageNames = pages.map((page) => path.relative(directory, page.file).split(path.sep).join('/'));
+    if (!this.importBaseline) {
+      this.importBaseline = readImportBaseline(
+        this.directory,
+        pageNames.filter((file) => contentFile(file) && !Object.hasOwn(config?.synced || {}, file)),
+      ).finally(() => { this.importBaseline = null; });
+    }
+    const imported = await this.importBaseline;
+    const baseline = { ...imported, ...config?.synced };
     const names = new Set([
-      ...pages.map((page) => path.relative(directory, page.file).split(path.sep).join('/')),
-      ...Object.keys(config?.synced || {}),
+      ...pageNames,
+      ...Object.keys(baseline),
     ]);
     const files = [];
     for (const file of [...names].filter(contentFile).sort()) {
       // eslint-disable-next-line no-await-in-loop
       const local = await this.local(directory, file);
       const hash = local === null ? null : digest(local);
-      const known = Object.hasOwn(config?.synced || {}, file);
-      if (!known || hash !== config.synced[file]) {
+      const known = Object.hasOwn(baseline, file);
+      if (!known || hash !== baseline[file]) {
         let status = known ? 'modified' : 'local';
         if (local === null) {
           status = 'deleted';
@@ -433,6 +443,7 @@ export default class StudioChanges {
     const directory = target === 'code' ? this.directory : path.join(this.directory, 'content');
     let before = '';
     let beforeState = 'unavailable';
+    let comparisonOnly = false;
     if (target === 'code') {
       before = await this.command(directory, ['show', `HEAD:${file}`], true) || '';
     } else if (state.mode === 'http') {
@@ -442,6 +453,22 @@ export default class StudioChanges {
       beforeState = 'unreviewed';
       if (reviewed) {
         beforeState = reviewed.before ? 'present' : 'missing';
+      } else if (state.canReview) {
+        try {
+          const token = await this.publishingToken();
+          const remote = await new DaClient(token).getSource(state.org, state.site, `/${file}`);
+          const bytes = remote ? Buffer.from(await remote.arrayBuffer()) : null;
+          if (bytes?.length > MAX_FILE) {
+            throw fail(409, 'Review large DA files in your editor.');
+          }
+          before = bytes?.toString('utf8') || '';
+          beforeState = bytes ? 'present' : 'missing';
+          comparisonOnly = true;
+        } catch (error) {
+          if (error.status !== 401) {
+            throw error;
+          }
+        }
       }
     } else if (state.baseline) {
       try {
@@ -464,6 +491,9 @@ export default class StudioChanges {
       baseline = state.baseline ? 'Last DA sync' : 'No DA baseline';
       if (state.mode === 'http') {
         baseline = state.reviewed.includes(file) ? 'Current DA source (reviewed)' : 'DA source not reviewed yet';
+        if (comparisonOnly) {
+          baseline = 'Current DA source · upload review still required';
+        }
       }
     }
     return {

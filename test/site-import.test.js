@@ -14,12 +14,13 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { gzipSync } from 'zlib';
+import crypto from 'crypto';
 import git from 'isomorphic-git';
 import esmock from 'esmock';
 import sinon from 'sinon';
 import { once } from 'events';
 import { UnsecuredJWT } from 'jose';
-import importSiteContent, { readSiteSource, askSiteSource } from '../src/content/site-import.js';
+import importSiteContent, { readSiteSource, askSiteSource, readImportBaseline } from '../src/content/site-import.js';
 import { resetContext } from '../src/fetch-utils.js';
 import { getSiteTokenFromFile, saveSiteTokenToFile } from '../src/config/config-utils.js';
 import CloneCommand from '../src/content/clone.cmd.js';
@@ -101,6 +102,7 @@ describe('Existing EDS sitemap content import', () => {
 
   it('fills missing pages without requesting, replacing, or deleting existing local pages', async () => {
     await run();
+    const baseline = (await readImportBaseline(root, []))['index.html'];
     const edited = '<main><div><h1>My local edit</h1></div></main>';
     await fs.promises.writeFile(file('index.html'), edited);
     routes.set('/sitemap.xml', { body: xml(['/', '/new']) });
@@ -111,6 +113,25 @@ describe('Existing EDS sitemap content import', () => {
     assert.equal(await read('index.html'), edited);
     assert.equal(requests.filter((request) => request.path === '/index.plain.html').length, 1);
     assert.match(await read('new.html'), /New page/);
+    assert.equal((await readImportBaseline(root, []))['index.html'], baseline);
+    assert.equal(
+      (await readImportBaseline(root, []))['new.html'],
+      crypto.createHash('sha256').update(await read('new.html')).digest('hex'),
+    );
+  });
+
+  it('recovers old import hashes from HTTP source rather than treating edited local pages as unchanged', async () => {
+    await run();
+    const original = await read('index.html');
+    await fs.promises.writeFile(file('.aem-studio.json'), JSON.stringify({ source }));
+    await fs.promises.writeFile(file('index.html'), '<main><div>Local edit</div></main>');
+    const baseline = await readImportBaseline(root, ['index.html']);
+    assert.equal(baseline['index.html'], crypto.createHash('sha256').update(original).digest('hex'));
+    assert.match(await read('index.html'), /Local edit/);
+    const count = requests.length;
+    assert.deepEqual(await readImportBaseline(root, ['index.html']), baseline);
+    assert.equal(requests.length, count);
+    assert.equal(requests.some((request) => request.authorization), false);
   });
 
   it('reports failed pages and can retry them while preserving successful pages', async () => {

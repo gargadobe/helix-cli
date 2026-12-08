@@ -12,6 +12,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import readline from 'readline';
+import crypto from 'crypto';
 import { gunzipSync } from 'zlib';
 import { SaxesParser } from 'saxes';
 import processQueue from '@adobe/helix-shared-process-queue';
@@ -27,6 +28,7 @@ import { ensureGitIgnored } from './content-git.js';
 const SOURCE_FILE = '.aem-studio.json';
 const XML_LIMIT = 50 * 1024 * 1024;
 const HTML_LIMIT = 2 * 1024 * 1024;
+const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
 
 export function siteOrigin(value) {
   const url = new URL(value);
@@ -47,7 +49,7 @@ async function stat(file) {
   }
 }
 
-export async function readSiteSource(directory) {
+async function readSiteManifest(directory) {
   const root = path.join(directory, CONTENT_DIR);
   const rootStat = await stat(root);
   if (!rootStat) {
@@ -64,7 +66,26 @@ export async function readSiteSource(directory) {
   if (!fileStat.isFile() || fileStat.isSymbolicLink()) {
     throw Error('Studio import source must be a regular file.');
   }
-  return siteOrigin(JSON.parse(await fs.readFile(file, 'utf8')).source);
+  const manifest = JSON.parse(await fs.readFile(file, 'utf8'));
+  return { ...manifest, source: siteOrigin(manifest.source) };
+}
+
+export async function readSiteSource(directory) {
+  return (await readSiteManifest(directory))?.source || null;
+}
+
+async function saveSiteManifest(directory, manifest) {
+  await readSiteManifest(directory);
+  const file = path.join(directory, CONTENT_DIR, SOURCE_FILE);
+  const temporary = `${file}.${crypto.randomBytes(8).toString('hex')}`;
+  try {
+    await fs.writeFile(temporary, `${JSON.stringify(manifest, null, 2)}\n`, {
+      flag: 'wx', mode: 0o600,
+    });
+    await fs.rename(temporary, file);
+  } finally {
+    await fs.unlink(temporary).catch(() => {});
+  }
 }
 
 export async function askSiteSource() {
@@ -207,11 +228,7 @@ async function writePage(directory, file, html) {
   }
 }
 
-export default async function importSiteContent({
-  directory, source, log, siteToken, allowInsecure,
-}) {
-  const origin = siteOrigin(source);
-  await readSiteSource(directory);
+function siteReader(origin, siteToken, allowInsecure) {
   const fetchText = async (value, limit) => {
     let url = new URL(value, origin);
     // Canonical sitemap hosts may differ from the project's preview host.
@@ -262,7 +279,39 @@ export default async function importSiteContent({
     }
     throw Error('Too many site redirects.');
   };
+  return fetchText;
+}
 
+export async function readImportBaseline(directory, candidates) {
+  const manifest = await readSiteManifest(directory);
+  if (!manifest || manifest.files) {
+    return manifest?.files || {};
+  }
+  // Older imports stored only the URL. Recover source hashes, never bless local edits.
+  const files = {};
+  const fetchText = siteReader(manifest.source);
+  await processQueue(candidates, async (file) => {
+    try {
+      const html = authoringHtml(
+        await fetchText(`/${file.slice(0, -5)}.plain.html`, HTML_LIMIT),
+        new URL(file, manifest.source).href,
+      );
+      files[file] = digest(html);
+    } catch {
+      // Unknown baselines stay unverified; no authentication or content overwrite.
+    }
+  }, CONTENT_IO_CONCURRENCY);
+  await saveSiteManifest(directory, { ...manifest, files });
+  return files;
+}
+
+export default async function importSiteContent({
+  directory, source, log, siteToken, allowInsecure,
+}) {
+  const origin = siteOrigin(source);
+  const manifest = await readSiteManifest(directory);
+  const files = { ...manifest?.files };
+  const fetchText = siteReader(origin, siteToken, allowInsecure);
   log.info(`Importing local HTML over HTTP from ${origin}sitemap.xml`);
   const pending = [new URL('sitemap.xml', origin).href];
   const visited = new Set();
@@ -306,12 +355,24 @@ export default async function importSiteContent({
         if (!existing.isFile() || existing.isSymbolicLink()) {
           throw Error('Local page is not a regular file.');
         }
+        if (!manifest?.files) {
+          try {
+            const html = authoringHtml(
+              await fetchText(`/${file.slice(0, -5)}.plain.html`, HTML_LIMIT),
+              new URL(file, origin).href,
+            );
+            files[file] = digest(html);
+          } catch {
+            // Preserve existing content even when its old source is unavailable.
+          }
+        }
         skipped += 1;
         return;
       }
       const plain = `/${file.slice(0, -5)}.plain.html`;
       const html = authoringHtml(await fetchText(plain, HTML_LIMIT), new URL(file, origin).href);
       if (await writePage(directory, file, html)) {
+        files[file] = digest(html);
         imported += 1;
       } else {
         skipped += 1;
@@ -325,18 +386,15 @@ export default async function importSiteContent({
     }
   }, CONTENT_IO_CONCURRENCY);
   if (failed.some((failure) => failure.status === 401)) {
+    if (Object.keys(files).length) {
+      await saveSiteManifest(directory, { ...manifest, source: manifest?.source || origin, files });
+    }
     throw Object.assign(Error('Site authentication is required to import the protected pages.'), { status: 401 });
   }
   if (!imported && !skipped) {
     throw Error('No pages could be imported. Check site access and EDS .plain.html support.');
   }
-  await fs.writeFile(path.join(directory, CONTENT_DIR, SOURCE_FILE), `${JSON.stringify({ source: origin }, null, 2)}\n`, {
-    flag: 'wx', mode: 0o600,
-  }).catch((error) => {
-    if (error.code !== 'EEXIST') {
-      throw error;
-    }
-  });
+  await saveSiteManifest(directory, { ...manifest, source: manifest?.source || origin, files });
   log.info(`Sitemap import: ${imported} imported, ${skipped} kept locally, ${failed.length} failed.`);
   for (const failure of failed) {
     log.warn(`Could not import /${failure.file}: ${failure.message}`);

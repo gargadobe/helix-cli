@@ -12,10 +12,10 @@
 
 const TAGS = new Set(('div p h1 h2 h3 h4 h5 h6 ul ol li table thead tbody tfoot tr th td '
   + 'picture img a strong b em i u s del ins blockquote pre code br hr span dl dt dd '
-  + 'section figure figcaption sup sub small mark').split(' '));
+  + 'section header footer nav figure figcaption sup sub small mark').split(' '));
 const ATTRIBUTES = new Set(['class', 'alt', 'title', 'colspan', 'rowspan']);
 
-function authoringDocument(html, file) {
+function authoringBody(html, file) {
   const template = document.createElement('template');
   template.innerHTML = html;
   const content = template.content.querySelector('main') || template.content;
@@ -25,6 +25,17 @@ function authoringDocument(html, file) {
     } else {
       for (const attribute of [...element.attributes]) {
         let keep = ATTRIBUTES.has(attribute.name);
+        if (element.localName === 'a' && attribute.name === 'href') {
+          try {
+            const url = new URL(attribute.value, new URL(`/${file}`, window.location.origin));
+            if (['http:', 'https:', 'mailto:', 'tel:'].includes(url.protocol)) {
+              element.dataset.comparisonLink = url.href;
+              element.title = `${element.getAttribute('title') || 'Link destination'}: ${url.href}`;
+            }
+          } catch {
+            // Keep invalid links inert.
+          }
+        }
         if (element.localName === 'img' && attribute.name === 'src') {
           try {
             const url = new URL(attribute.value, new URL(`/${file}`, window.location.origin));
@@ -46,6 +57,10 @@ function authoringDocument(html, file) {
   const body = document.createElement('body');
   body.className = 'authoring comparison-authoring';
   body.append(...content.childNodes);
+  return body;
+}
+
+function authoringDocument(body) {
   const sheet = document.createElement('link');
   sheet.rel = 'stylesheet';
   sheet.href = new URL('./studio.css', import.meta.url).href;
@@ -54,8 +69,147 @@ function authoringDocument(html, file) {
 ${sheet.outerHTML}</head>${body.outerHTML}</html>`;
 }
 
+function contentChanges(before, after) {
+  const changes = [];
+  const nodes = (parent) => [...parent.childNodes]
+    .filter((node) => node.nodeType === 1 || (node.nodeType === 3
+      && (node.textContent.trim() || node.parentElement.closest('pre, code'))));
+  const attributes = (node) => JSON.stringify([...node.attributes]
+    .map(({ name, value }) => [name, value]).sort(([a], [b]) => a.localeCompare(b)));
+  const signature = (node) => (node.nodeType === 3
+    ? JSON.stringify(node.parentElement.closest('pre, code')
+      ? node.textContent : node.textContent.replace(/\s+/g, ' '))
+    : `${node.localName}${attributes(node)}[${nodes(node).map(signature).join(',')}]`);
+  const mark = (node, kind, id) => {
+    let element = node;
+    if (node.nodeType === 3) {
+      element = document.createElement('span');
+      node.replaceWith(element);
+      element.append(node);
+    }
+    element.dataset.comparisonChange = kind;
+    element.dataset.comparisonId = id;
+  };
+  const change = (left, right) => {
+    const id = changes.length;
+    let kind = right ? 'added' : 'removed';
+    if (left && right) {
+      kind = 'updated';
+    }
+    changes.push(kind);
+    if (left?.nodeType === 3 && right?.nodeType === 3) {
+      const a = left.textContent.match(/\s+|[^\s]+/g) || [];
+      const b = right.textContent.match(/\s+|[^\s]+/g) || [];
+      let start = 0;
+      let end = 0;
+      while (start < Math.min(a.length, b.length) && a[start] === b[start]) {
+        start += 1;
+      }
+      while (end < Math.min(a.length, b.length) - start
+        && a[a.length - end - 1] === b[b.length - end - 1]) {
+        end += 1;
+      }
+      for (const [node, tokens, side] of [[left, a, 'removed'], [right, b, 'added']]) {
+        const highlight = document.createElement('span');
+        highlight.textContent = tokens.slice(start, tokens.length - end).join('');
+        mark(highlight, side, id);
+        node.replaceWith(
+          document.createTextNode(tokens.slice(0, start).join('')),
+          highlight,
+          document.createTextNode(tokens.slice(tokens.length - end).join('')),
+        );
+      }
+    } else {
+      if (left) {
+        mark(left, 'removed', id);
+      }
+      if (right) {
+        mark(right, 'added', id);
+      }
+    }
+  };
+  const compare = (left, right) => {
+    if (!left || !right || left.nodeType !== 1 || right.nodeType !== 1
+      || left.localName !== right.localName || attributes(left) !== attributes(right)) {
+      change(left, right);
+      return;
+    }
+    const a = nodes(left);
+    const b = nodes(right);
+    const keysA = a.map(signature);
+    const keysB = b.map(signature);
+    // Bound alignment work for large authored tables and lists.
+    const matrix = a.length * b.length <= 40000
+      ? Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1)) : null;
+    if (matrix) {
+      for (let i = a.length - 1; i >= 0; i -= 1) {
+        for (let j = b.length - 1; j >= 0; j -= 1) {
+          matrix[i][j] = keysA[i] === keysB[j]
+            ? 1 + matrix[i + 1][j + 1] : Math.max(matrix[i + 1][j], matrix[i][j + 1]);
+        }
+      }
+    }
+    const anchors = [];
+    if (matrix) {
+      for (let i = 0, j = 0; i < a.length && j < b.length;) {
+        if (keysA[i] === keysB[j]) {
+          anchors.push([i, j]);
+          i += 1;
+          j += 1;
+        } else if (matrix[i + 1][j] >= matrix[i][j + 1]) {
+          i += 1;
+        } else {
+          j += 1;
+        }
+      }
+    } else {
+      const positions = new Map();
+      keysB.forEach((key, index) => {
+        if (!positions.has(key)) {
+          positions.set(key, { indexes: [], cursor: 0 });
+        }
+        positions.get(key).indexes.push(index);
+      });
+      let nextIndex = 0;
+      keysA.forEach((key, index) => {
+        const entry = positions.get(key);
+        if (!entry) {
+          return;
+        }
+        while (entry.indexes[entry.cursor] < nextIndex) {
+          entry.cursor += 1;
+        }
+        const match = entry.indexes[entry.cursor];
+        if (match !== undefined) {
+          anchors.push([index, match]);
+          nextIndex = match + 1;
+          entry.cursor += 1;
+        }
+      });
+    }
+    anchors.push([a.length, b.length]);
+    let i = 0;
+    let j = 0;
+    for (const [endA, endB] of anchors) {
+      while (i < endA || j < endB) {
+        compare(i < endA ? a[i] : null, j < endB ? b[j] : null);
+        if (i < endA) {
+          i += 1;
+        }
+        if (j < endB) {
+          j += 1;
+        }
+      }
+      i = endA + 1;
+      j = endB + 1;
+    }
+  };
+  compare(before, after);
+  return changes;
+}
+
 // eslint-disable-next-line import/prefer-default-export
-export function createContentComparison(studio) {
+export function createContentComparison(studio, reviewFile) {
   const pane = document.querySelector('#preview')?.closest('.pane');
   if (!pane) {
     return null;
@@ -79,15 +233,71 @@ export function createContentComparison(studio) {
   context.className = 'comparison-context';
   const pathname = document.createElement('strong');
   const notice = document.createElement('span');
-  notice.textContent = 'Saved versions only · read-only';
+  notice.setAttribute('role', 'status');
+  const updateDraft = () => {
+    notice.textContent = studio.dirty
+      ? 'Unsaved editor changes are not included. Save to update this comparison.'
+      : 'Saved versions only · read-only';
+    region.querySelector('[data-comparison-review]')?.toggleAttribute('disabled', studio.dirty);
+  };
+  updateDraft();
   context.append(pathname, notice);
+  const toolbar = document.createElement('div');
+  toolbar.className = 'comparison-toolbar';
+  const summary = document.createElement('p');
+  summary.className = 'comparison-summary';
+  summary.setAttribute('role', 'status');
+  const position = document.createElement('span');
+  position.className = 'comparison-position';
+  position.setAttribute('role', 'status');
+  const previous = document.createElement('button');
+  previous.type = 'button';
+  previous.className = 'quiet';
+  previous.textContent = 'Previous change';
+  const next = document.createElement('button');
+  next.type = 'button';
+  next.className = 'quiet';
+  next.textContent = 'Next change';
+  toolbar.append(summary, previous, position, next);
+  toolbar.hidden = true;
   const columns = document.createElement('div');
   columns.className = 'comparison-columns';
-  region.append(header, context, columns);
+  region.append(header, context, toolbar, columns);
   pane.append(region);
   let generation = 0;
   let activeFile;
   let opener;
+  let changes = [];
+  let selected = 0;
+
+  const reveal = () => {
+    position.textContent = changes.length ? `${selected + 1} of ${changes.length}` : '';
+    columns.querySelectorAll('iframe').forEach((frame) => {
+      const doc = frame.contentDocument;
+      if (!doc?.body.classList.contains('comparison-authoring')) {
+        return;
+      }
+      for (const element of doc.querySelectorAll('[data-comparison-id]')) {
+        element.toggleAttribute('data-comparison-active', element.dataset.comparisonId === String(selected));
+      }
+      const target = doc.querySelector(`[data-comparison-id="${selected}"]`);
+      if (target) {
+        frame.contentWindow.scrollTo({
+          top: Math.max(0, target.getBoundingClientRect().top
+            + frame.contentWindow.scrollY - frame.contentWindow.innerHeight / 3),
+          behavior: 'instant',
+        });
+      }
+    });
+  };
+  previous.addEventListener('click', () => {
+    selected = (selected + changes.length - 1) % changes.length;
+    reveal();
+  });
+  next.addEventListener('click', () => {
+    selected = (selected + 1) % changes.length;
+    reveal();
+  });
 
   const close = (restoreFocus = true) => {
     generation += 1;
@@ -112,7 +322,7 @@ export function createContentComparison(studio) {
     message.textContent = text;
     return message;
   };
-  const version = (heading, detail, html, state, file, before) => {
+  const version = (heading, detail, body, state, file, before) => {
     const article = document.createElement('section');
     article.className = 'comparison-version';
     const bar = document.createElement('div');
@@ -122,13 +332,21 @@ export function createContentComparison(studio) {
     const description = document.createElement('p');
     description.textContent = detail;
     bar.append(name, description);
+    if (changes.length) {
+      const key = document.createElement('span');
+      key.className = 'comparison-key';
+      key.dataset.comparisonKind = before ? 'removed' : 'added';
+      key.textContent = before ? '− Removed / previous' : '+ Added / new';
+      bar.append(key);
+    }
     article.append(bar);
     if (state === 'present') {
       const frame = document.createElement('iframe');
       frame.title = `${heading} authoring content`;
       frame.setAttribute('sandbox', 'allow-same-origin');
       frame.referrerPolicy = 'no-referrer';
-      frame.srcdoc = authoringDocument(html, file);
+      frame.addEventListener('load', reveal);
+      frame.srcdoc = authoringDocument(body);
       article.append(frame);
     } else {
       let text = before ? 'No earlier version is available.' : 'This page was deleted locally.';
@@ -138,6 +356,16 @@ export function createContentComparison(studio) {
         text = 'This page does not exist in DA yet.';
       }
       article.append(status(text));
+      if (before && state === 'unreviewed' && reviewFile) {
+        const review = document.createElement('button');
+        review.type = 'button';
+        review.className = 'comparison-review';
+        review.dataset.comparisonReview = '';
+        review.textContent = 'Review DA version';
+        review.disabled = studio.dirty;
+        review.addEventListener('click', () => reviewFile(file));
+        article.append(review, status('Loads DA source for review only. No content is uploaded.'));
+      }
     }
     return article;
   };
@@ -149,6 +377,10 @@ export function createContentComparison(studio) {
       opener = document.activeElement;
     }
     pathname.textContent = file;
+    updateDraft();
+    toolbar.hidden = true;
+    changes = [];
+    selected = 0;
     region.hidden = false;
     pane.classList.add('comparing');
     pane.setAttribute('aria-label', 'Content comparison');
@@ -169,24 +401,53 @@ export function createContentComparison(studio) {
       if (result.binary) {
         columns.replaceChildren(status('This file cannot be shown as an authoring document. Review it in your editor.'));
       } else {
+        const beforeState = result.beforeState || (result.before ? 'present' : 'unavailable');
+        const afterState = result.afterState || (result.after ? 'present' : 'missing');
+        const before = authoringBody(result.before, file);
+        const after = authoringBody(result.after, file);
+        const comparable = ['present', 'missing'].includes(beforeState);
+        if (comparable) {
+          changes = contentChanges(before, after);
+          summary.replaceChildren();
+          for (const [kind, labelText] of [['added', 'Added'], ['removed', 'Removed'], ['updated', 'Updated']]) {
+            const count = changes.filter((entry) => entry === kind).length;
+            if (count) {
+              const badge = document.createElement('span');
+              badge.dataset.comparisonKind = kind;
+              badge.textContent = `${labelText} ${count}`;
+              summary.append(badge);
+            }
+          }
+          if (!changes.length) {
+            summary.textContent = 'No visible body changes. Markup or metadata may still differ.';
+          }
+        } else {
+          summary.textContent = 'Load a DA baseline to identify changes.';
+        }
+        previous.disabled = changes.length < 2;
+        next.disabled = changes.length < 2;
+        previous.hidden = !changes.length;
+        next.hidden = !changes.length;
+        toolbar.hidden = false;
         columns.replaceChildren(
           version(
-            'Before',
+            'DA source',
             result.baseline,
-            result.before,
-            result.beforeState || (result.before ? 'present' : 'unavailable'),
+            before,
+            beforeState,
             file,
             true,
           ),
           version(
             'Saved locally',
             'Your saved content',
-            result.after,
-            result.afterState || (result.after ? 'present' : 'missing'),
+            after,
+            afterState,
             file,
             false,
           ),
         );
+        reveal();
       }
     } catch (error) {
       if (current === generation) {
@@ -202,5 +463,11 @@ export function createContentComparison(studio) {
       }
     }
   };
-  return { show, close, refresh: () => activeFile && show(activeFile, false) };
+  return {
+    show,
+    close,
+    updateDraft,
+    get file() { return activeFile; },
+    refresh: () => activeFile && show(activeFile, false),
+  };
 }

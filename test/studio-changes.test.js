@@ -15,6 +15,7 @@ import fs from 'fs-extra';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import sinon from 'sinon';
+import crypto from 'crypto';
 import StudioChanges from '../src/server/StudioChanges.js';
 import { DaClient } from '../src/content/da-api.js';
 import { createTestRoot } from './utils.js';
@@ -275,6 +276,56 @@ describe('Studio saved changes and publishing', function tests() {
     await changes.connectContent({ org: 'org', site: 'site' });
     return list;
   }
+
+  it('excludes untouched HTTP imports but retains actual edits, new pages, deletions and DA baselines', async () => {
+    const original = '<body>Imported home</body>';
+    const hash = crypto.createHash('sha256').update(original).digest('hex');
+    await fs.outputFile(path.join(content, 'index.html'), original);
+    await fs.outputFile(path.join(content, 'footer.html'), original);
+    changes.pages.files = async () => ['index.html', 'footer.html']
+      .map((file) => ({ file: path.join(content, file) }));
+    await fs.outputJson(path.join(content, '.aem-studio.json'), {
+      source: 'https://example.com/', files: { 'index.html': hash, 'footer.html': hash },
+    });
+    assert.deepEqual((await changes.content()).files, []);
+    await fs.writeFile(path.join(content, 'index.html'), '<body>Actual edit</body>');
+    await fs.remove(path.join(content, 'footer.html'));
+    let state = await changes.content();
+    assert.deepEqual(state.files.map(({ path: file, status }) => [file, status]), [
+      ['footer.html', 'deleted'], ['index.html', 'modified'],
+    ]);
+    await fs.outputJson(path.join(content, '.aem-studio-da.json'), {
+      org: 'org', site: 'site', synced: { 'index.html': 'previous-da-hash' },
+    });
+    await fs.writeFile(path.join(content, 'index.html'), original);
+    state = await changes.content();
+    assert.equal(state.files.find((file) => file.path === 'index.html').status, 'modified');
+  });
+
+  it('loads DA source for a selected-file comparison without granting upload readiness', async () => {
+    await connectHttp();
+    const read = sinon.stub(DaClient.prototype, 'getSource').resolves(new Response('<body>DA proof</body>'));
+    const put = sinon.stub(DaClient.prototype, 'putSource').resolves({});
+    const result = await changes.diff('content', 'drafts/proof.html');
+    assert.equal(result.beforeState, 'present');
+    assert.equal(result.before, '<body>DA proof</body>');
+    assert.match(result.baseline, /upload review still required/);
+    assert.equal(read.callCount, 1);
+    assert.equal(put.callCount, 0);
+    assert.equal((await changes.content()).canPublish, false);
+    assert.deepEqual((await changes.content()).reviewed, []);
+  });
+
+  it('keeps selected-file comparison noninteractive when DA credentials are missing', async () => {
+    await connectHttp();
+    await fs.remove(path.join(project, '.hlx/.da-token.json'));
+    const read = sinon.stub(DaClient.prototype, 'getSource').resolves(null);
+    const result = await changes.diff('content', 'drafts/proof.html');
+    assert.equal(result.beforeState, 'unreviewed');
+    assert.equal(read.callCount, 0);
+    assert.equal(changes.auth.session, null);
+    assert.equal((await changes.content()).canPublish, false);
+  });
 
   it('connects ordinary HTML to DA using APIs and uploads only the explicitly reviewed selection', async () => {
     const list = await connectHttp();

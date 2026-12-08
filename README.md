@@ -144,10 +144,23 @@ onboarding or a prerequisite for local authoring. Use extension-less page paths
 such as `/products`.
 
 Studio's **Changes** panel separates **Content** and **Code** into tabs, with
-collapsible folder trees and per-file comparisons. Content comparisons use the
-right Preview pane to show read-only **Before** and **Saved locally** authoring
-views side by side, without replacing an unsaved editor draft. Choose **Back to
-preview** to restore the site preview. Code comparisons remain source-based; the
+collapsible folder trees and per-file comparisons. Checking a Content file or
+clicking its name opens the diff in the right pane; an already-selected file
+also opens its comparison when you return to Content. Unchanged imported pages
+are excluded from the change count using their saved import hashes, independently
+of whether they have ever been uploaded to DA. Selecting a file can read its DA
+source but never uploads it or skips the explicit upload review.
+
+Content comparisons use the
+right Preview pane to show read-only **DA source** and **Saved locally** authoring
+views side by side, with removed/previous content in red and added/new content in
+green. Change counts and **Previous change** / **Next change** locate authored
+edits, including links, images and block structure. An unloaded DA baseline offers
+**Review DA version**; this selects the file and reviews it with the current
+selection without uploading anything. Unsaved editor changes are explicitly
+excluded until saved. Highlights cover authored body content, not HTML metadata.
+Choose **Back to preview** to restore the site preview without replacing an
+unsaved editor draft. Code comparisons remain source-based; the
 Code tab contains the Git commit message and push action. Publishing controls
 stay separate from the scrolling file tree. Content selections survive refresh,
 but uploading still requires a matching DA review. Account details collapse

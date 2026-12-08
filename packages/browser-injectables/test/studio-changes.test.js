@@ -316,7 +316,147 @@ describe('Studio Changes panel', () => {
     assert.include(panel.querySelector('.comparison-empty').textContent, 'has not been loaded');
     assert.notInclude(panel.querySelector('.comparison-empty').textContent, 'does not exist');
     assert.equal(panel.querySelectorAll('.content-comparison iframe').length, 1);
+    assert.include(panel.querySelector('.comparison-summary').textContent, 'Load a DA baseline');
+    assert.isTrue(panel.querySelector('.comparison-toolbar button').hidden);
     assert.equal(mutations.length, 0);
+  });
+
+  it('highlights authored edits, additions and removals without marking unchanged content', async () => {
+    diffResult.before = '<main><div><h1>Old title</h1><p>Anchor one</p><p>Removed paragraph</p><p>Anchor two</p></div></main>';
+    diffResult.after = '<main><div><h1>New title</h1><p>Anchor one</p><p>Anchor two</p><p>Added paragraph</p></div></main>';
+    await open();
+    panel.querySelector('#changes-content .change-files button').click();
+    const comparison = panel.querySelector('.content-comparison');
+    await waitFor(() => comparison.querySelectorAll('iframe')[1]?.contentDocument?.querySelector('[data-comparison-change]'));
+    const [before, after] = [...comparison.querySelectorAll('iframe')].map((frame) => frame.contentDocument);
+    assert.equal(before.querySelector('h1 [data-comparison-change="removed"]').textContent, 'Old');
+    assert.equal(after.querySelector('h1 [data-comparison-change="added"]').textContent, 'New');
+    assert.equal(after.querySelector('h1').textContent, 'New title');
+    assert.equal(before.querySelectorAll('[data-comparison-id]').length, 2);
+    assert.equal(after.querySelectorAll('[data-comparison-id]').length, 2);
+    assert.equal(after.querySelector('p').textContent, 'Anchor one');
+    assert.isFalse(after.querySelector('p').hasAttribute('data-comparison-change'));
+    assert.include(comparison.querySelector('.comparison-summary').textContent, 'Added 1');
+    assert.include(comparison.querySelector('.comparison-summary').textContent, 'Removed 1');
+    assert.include(comparison.querySelector('.comparison-summary').textContent, 'Updated 1');
+    const [previous, next] = comparison.querySelectorAll('.comparison-toolbar button');
+    next.click();
+    assert.equal(before.querySelector('[data-comparison-active]').textContent, 'Removed paragraph');
+    assert.isNull(after.querySelector('[data-comparison-active]'));
+    assert.equal(comparison.querySelector('.comparison-position').textContent, '2 of 3');
+    next.click();
+    assert.equal(after.querySelector('[data-comparison-active]').textContent, 'Added paragraph');
+    previous.click();
+    assert.equal(before.querySelector('[data-comparison-active]').textContent, 'Removed paragraph');
+    assert.equal(mutations.length, 0);
+  });
+
+  it('compares link destinations, formatting and image alternatives as authored changes', async () => {
+    diffResult.before = '<main><div><p><a href="/old">Same label</a></p><p><strong>Text</strong></p><img src="/media.jpg" alt="Old description"></div></main>';
+    diffResult.after = '<main><div><p><a href="/new">Same label</a></p><p><em>Text</em></p><img src="/media.jpg" alt="New description"></div></main>';
+    await open();
+    panel.querySelector('#changes-content .change-files button').click();
+    await waitFor(() => panel.querySelectorAll('.content-comparison iframe')[1]?.contentDocument?.querySelector('a'));
+    const after = panel.querySelectorAll('.content-comparison iframe')[1].contentDocument;
+    assert.equal(after.querySelector('a').dataset.comparisonChange, 'added');
+    assert.include(after.querySelector('a').title, '/new');
+    assert.isFalse(after.querySelector('a').hasAttribute('href'));
+    assert.equal(after.querySelector('em').dataset.comparisonChange, 'added');
+    assert.equal(after.querySelector('img').dataset.comparisonChange, 'added');
+    assert.include(panel.querySelector('.comparison-summary').textContent, 'Updated 3');
+  });
+
+  it('ignores HTML serialization differences and explains when body content is unchanged', async () => {
+    diffResult.before = '<html><head><title>Old metadata</title></head><body><main><div>\n<h1 class="title" title="Heading">Same title</h1><p>Same   words</p></div></main></body></html>';
+    diffResult.after = '<html><head><title>New metadata</title></head><body><main><div><h1 title="Heading" class="title">Same title</h1>\n<p>Same words</p></div></main></body></html>';
+    await open();
+    panel.querySelector('#changes-content .change-files button').click();
+    await waitFor(() => panel.querySelectorAll('.content-comparison iframe')[1]?.contentDocument?.querySelector('h1'));
+    assert.include(panel.querySelector('.comparison-summary').textContent, 'No visible body changes');
+    assert.include(panel.querySelector('.comparison-summary').textContent, 'metadata');
+    for (const frame of panel.querySelectorAll('.content-comparison iframe')) {
+      assert.isNull(frame.contentDocument.querySelector('[data-comparison-change]'));
+    }
+  });
+
+  it('aligns an inserted paragraph in a large document without marking the unchanged tail', async () => {
+    const paragraphs = Array.from({ length: 220 }, (_, index) => `<p>Paragraph ${index}</p>`);
+    diffResult.before = `<main><div>${paragraphs.join('')}</div></main>`;
+    paragraphs.splice(110, 0, '<p>Inserted paragraph</p>');
+    diffResult.after = `<main><div>${paragraphs.join('')}</div></main>`;
+    await open();
+    panel.querySelector('#changes-content .change-files button').click();
+    await waitFor(() => panel.querySelectorAll('.content-comparison iframe')[1]?.contentDocument?.querySelectorAll('p').length === 221);
+    const [before, after] = [...panel.querySelectorAll('.content-comparison iframe')].map((frame) => frame.contentDocument);
+    assert.isNull(before.querySelector('[data-comparison-change]'));
+    assert.equal(after.querySelectorAll('[data-comparison-change]').length, 1);
+    assert.equal(after.querySelector('[data-comparison-change]').textContent, 'Inserted paragraph');
+    assert.include(panel.querySelector('.comparison-summary').textContent, 'Added 1');
+  });
+
+  it('retains authored navigation fragments and significant whitespace in code blocks', async () => {
+    diffResult.before = '<header><nav><p>Old navigation</p></nav></header><pre>one  two</pre>';
+    diffResult.after = '<header><nav><p>New navigation</p></nav></header><pre>one two</pre>';
+    await open();
+    panel.querySelector('#changes-content .change-files button').click();
+    await waitFor(() => panel.querySelectorAll('.content-comparison iframe')[1]?.contentDocument?.querySelector('nav'));
+    const after = panel.querySelectorAll('.content-comparison iframe')[1].contentDocument;
+    assert.equal(after.querySelector('nav').textContent, 'New navigation');
+    assert.isNotNull(after.querySelector('nav [data-comparison-change]'));
+    assert.isNotNull(after.querySelector('pre [data-comparison-change]'));
+    assert.include(panel.querySelector('.comparison-summary').textContent, 'Updated 2');
+  });
+
+  it('distinguishes new and deleted pages from an unloaded DA baseline', async () => {
+    diffResult.before = '';
+    diffResult.beforeState = 'missing';
+    diffResult.after = '<main><div><h1>New page</h1></div></main>';
+    diffResult.afterState = 'present';
+    await open();
+    panel.querySelector('#changes-content .change-files button').click();
+    await waitFor(() => panel.querySelector('.content-comparison iframe')?.contentDocument?.querySelector('[data-comparison-change]'));
+    assert.include(panel.querySelector('.comparison-summary').textContent, 'Added 1');
+    diffResult.before = diffResult.after;
+    diffResult.beforeState = 'present';
+    diffResult.after = '';
+    diffResult.afterState = 'missing';
+    panel.querySelector('#changes-content .change-files button').click();
+    await waitFor(() => panel.querySelector('.content-comparison iframe')?.contentDocument?.querySelector('[data-comparison-change="removed"]'));
+    assert.include(panel.querySelector('.comparison-summary').textContent, 'Removed 1');
+    assert.include(panel.querySelector('.comparison-columns').textContent, 'deleted locally');
+  });
+
+  it('loads the DA baseline only through an explicit review and warns about unsaved edits', async () => {
+    Object.assign(state.content, {
+      mode: 'http', canReview: true, canPublish: false, reviewed: [],
+    });
+    diffResult.before = '';
+    diffResult.beforeState = 'unreviewed';
+    diffResult.after = '<main><h1>Saved title</h1></main>';
+    studio.mutate = async (...args) => {
+      mutations.push(args);
+      diffResult.before = '<main><h1>DA title</h1></main>';
+      diffResult.beforeState = 'present';
+      state.content.reviewed = ['index.html'];
+      return { message: 'DA source loaded' };
+    };
+    await open();
+    panel.querySelector('#changes-content .change-files button').click();
+    await waitFor(() => panel.querySelector('[data-comparison-review]'));
+    assert.equal(mutations.length, 0);
+    studio.dirty = true;
+    events.get('dirty')();
+    assert.isTrue(panel.querySelector('[data-comparison-review]').disabled);
+    assert.include(panel.querySelector('.comparison-context').textContent, 'Unsaved editor changes are not included');
+    studio.dirty = false;
+    events.get('change')();
+    panel.querySelector('[data-comparison-review]').click();
+    await waitFor(() => panel.querySelectorAll('.content-comparison iframe').length === 2);
+    assert.deepEqual(mutations, [[
+      '/studio/changes/content/review', 'POST',
+      { paths: ['index.html'], revision: 'content-review' },
+    ]]);
+    assert.include(panel.querySelector('.comparison-summary').textContent, 'Updated 1');
   });
 
   it('does not reopen a closed comparison when its request returns late', async () => {
@@ -477,7 +617,7 @@ describe('Studio Changes panel', () => {
     assert.include(panel.querySelector('[data-review-status]').textContent, '2 files selected');
     assert.isTrue(panel.querySelector('[data-publish="content"]').disabled);
     panel.querySelector('#changes-refresh').click();
-    await waitFor(() => requests.length === 2
+    await waitFor(() => requests.filter((url) => url === '/studio/changes').length === 2
       && panel.querySelector('#changes-list').getAttribute('aria-busy') === 'false');
     assert.isTrue(panel.querySelector('[data-da-file="index.html"]').checked);
     assert.isTrue(panel.querySelector('[data-da-file="nav.html"]').checked);
@@ -489,10 +629,46 @@ describe('Studio Changes panel', () => {
     assert.isTrue(panel.querySelector('[data-da-file="nav.html"]').checked);
     panel.querySelector('[data-da-file="nav.html"]').click();
     events.get('saved')();
-    await waitFor(() => requests.length === 4
+    await waitFor(() => requests.filter((url) => url === '/studio/changes').length === 4
       && panel.querySelector('#changes-list').getAttribute('aria-busy') === 'false');
     assert.isFalse(panel.querySelector('[data-da-file="nav.html"]').checked);
     assert.include(panel.querySelector('[data-review-status]').textContent, 'Select files');
+  });
+
+  it('opens the right-pane diff when a checkbox is checked and restores an already-selected comparison', async () => {
+    const switcher = document.createElement('div');
+    switcher.className = 'view-switch';
+    const preview = document.createElement('button');
+    preview.dataset.view = 'preview';
+    switcher.append(preview);
+    panel.append(switcher);
+    let previewSelections = 0;
+    preview.addEventListener('click', () => {
+      previewSelections += 1;
+    });
+    Object.assign(state.content, {
+      mode: 'http',
+      canReview: true,
+      reviewed: ['index.html'],
+      files: [{ path: 'index.html', status: 'modified' }, { path: 'nav.html', status: 'modified' }],
+    });
+    await open();
+    await waitFor(() => panel.querySelector('.content-comparison[aria-busy="false"]'));
+    assert.equal(previewSelections, 1);
+    events.get('saved')();
+    await waitFor(() => panel.querySelector('#changes-list').getAttribute('aria-busy') === 'false');
+    assert.equal(previewSelections, 1);
+    events.get('tab')('changes');
+    await waitFor(() => previewSelections === 2);
+    assert.include(panel.querySelector('.comparison-context').textContent, 'index.html');
+    panel.querySelector('[data-da-file="nav.html"]').click();
+    await waitFor(() => panel.querySelector('.comparison-context').textContent.includes('nav.html'));
+    assert.isTrue(panel.querySelector('#preview').closest('.pane').classList.contains('comparing'));
+    panel.querySelector('[data-da-file="nav.html"]').click();
+    await waitFor(() => panel.querySelector('.comparison-context').textContent.includes('index.html'));
+    panel.querySelector('[data-da-file="index.html"]').click();
+    assert.isTrue(panel.querySelector('.content-comparison').hidden);
+    assert.equal(mutations.length, 0);
   });
 
   it('shows review progress and locks selection and sign-in until the request settles', async () => {
