@@ -22,6 +22,7 @@ import StudioChanges from '../src/server/StudioChanges.js';
 import StudioDaAuth from '../src/server/StudioDaAuth.js';
 import StudioSites from '../src/server/StudioSites.js';
 import StudioBlockWorkbench from '../src/server/StudioBlockWorkbench.js';
+import StudioEds from '../src/server/StudioEds.js';
 import { saveContentBaseline } from '../src/content/site-import.js';
 import { createTestRoot } from './utils.js';
 
@@ -127,6 +128,7 @@ describe('Local content Studio', () => {
       const response = await fetch(`${base}${resource}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
       });
+
       assert.equal(response.status, 401);
     }
     assert.equal(capture.callCount, 0);
@@ -146,6 +148,24 @@ describe('Local content Studio', () => {
     assert.equal(image.status, 200);
     assert.equal(image.headers.get('content-type'), 'image/png');
     assert.deepEqual(Buffer.from(await image.arrayBuffer()), png);
+  });
+
+  it('protects EDS preview and live publishing with the local mutation session', async () => {
+    const run = sinon.stub(StudioEds.prototype, 'run').resolves({ message: 'EDS updated' });
+    await start();
+    assert.equal((await (await fetch(`${base}/eds`)).json()).available, false);
+    for (const action of ['preview', 'publish']) {
+      // eslint-disable-next-line no-await-in-loop
+      const response = await fetch(`${base}/eds/${action}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+      });
+      assert.equal(response.status, 401);
+    }
+    assert.equal(run.callCount, 0);
+    await session();
+    const body = { path: '/', revision: 'saved', confirm: true };
+    assert.equal((await mutate('/eds/publish', 'POST', body)).status, 200);
+    assert.deepEqual(run.firstCall.args, ['publish', body]);
   });
 
   it('protects site startup with the local session and exposes the workspace dashboard', async () => {

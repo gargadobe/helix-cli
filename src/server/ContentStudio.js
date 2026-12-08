@@ -24,6 +24,7 @@ import discoverAgents from './StudioAgents.js';
 import StudioAgentBridge from './StudioAgentBridge.js';
 import StudioChanges from './StudioChanges.js';
 import StudioSites from './StudioSites.js';
+import StudioEds from './StudioEds.js';
 import StudioDeveloper from './StudioDeveloper.js';
 import StudioBlockWorkbench from './StudioBlockWorkbench.js';
 
@@ -55,7 +56,7 @@ export function describeSelection(selection) {
   return ` The author has selected ${target}${text ? ` (it begins: "${text}")` : ''}. Apply requests about "this", "the selection" or "this section" to that content.`;
 }
 
-const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-block-thumbnails.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-markdown.js', 'studio-dialog.js', 'studio-changes.js', 'studio-comparison.js', 'studio-sites.js', 'studio-sites.css', 'studio-developer.js', 'studio-developer-checks.js', 'studio-developer.css', 'studio-playground-runtime.js', 'studio.css'];
+const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-block-thumbnails.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-markdown.js', 'studio-dialog.js', 'studio-changes.js', 'studio-eds.js', 'studio-comparison.js', 'studio-sites.js', 'studio-sites.css', 'studio-developer.js', 'studio-developer-checks.js', 'studio-developer.css', 'studio-playground-runtime.js', 'studio.css'];
 
 const SHELL = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -214,6 +215,7 @@ export default class ContentStudio {
     this.blocks = new StudioBlocks(project);
     this.pages = new StudioPages(project);
     this.changes = new StudioChanges(project, this.pages);
+    this.eds = new StudioEds(project, this.changes);
     this.agent = new StudioAgentBridge(project.directory);
     this.sites = new StudioSites(project, server);
     this.developer = new StudioDeveloper(project, this.pages);
@@ -436,6 +438,10 @@ export default class ContentStudio {
     }));
     router.get('/developer/playground', asyncHandler(async (req, res) => {
       res.type('html').send(await this.workbench.render(req.query));
+    }));
+    router.get('/eds', (req, res) => res.json(this.eds.configuration()));
+    router.post('/eds/:action', mutation, json, asyncHandler(async (req, res) => {
+      res.json(await this.eds.run(req.params.action, req.body));
     }));
     router.post('/developer/screenshots', mutation, json, asyncHandler(async (req, res) => {
       const origin = `${this.server.scheme}://127.0.0.1:${this.server.port}`;

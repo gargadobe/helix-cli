@@ -11,6 +11,7 @@
  */
 import { createContentComparison } from './studio-comparison.js';
 import { icon } from './studio-icons.js';
+import { createEdsActions } from './studio-eds.js';
 
 function fileTree(files, renderFile, expanded, target) {
   const root = { folders: new Map(), files: [] };
@@ -502,6 +503,9 @@ export function initChanges(studio) {
         ...(group.mode === 'http' ? { paths: selectedPaths() } : {}),
       });
       studio.message(result.message);
+      if (target === 'content') {
+        studio.refreshPreview?.();
+      }
       if (diff.open) {
         diff.close();
       }
@@ -686,6 +690,11 @@ export function initChanges(studio) {
           actions.append(review);
         }
         actions.append(publish);
+        if (target === 'content') {
+          const currentPage = hint('');
+          currentPage.dataset.edsPage = '';
+          actions.append(currentPage, createEdsActions());
+        }
         section.append(actions);
         list.append(section);
         if (group.mode === 'http') {
@@ -711,6 +720,7 @@ export function initChanges(studio) {
           ? 'Select a changed file to review its differences.' : 'No saved changes in this tab.');
       }
       revealSelection = false;
+      studio.emit?.('changes-refreshed');
     } catch (error) {
       if (current === generation) {
         studio.message(error.message, true);

@@ -45,7 +45,7 @@ describe('Studio developer workspace', () => {
     frame = document.createElement('iframe');
     document.body.append(frame);
     const path = new URL('./studio-preview.html', import.meta.url).pathname;
-    frame.src = `${new URL('./studio-fixture.html', import.meta.url).href}?path=${encodeURIComponent(path)}`;
+    frame.src = `${new URL('./studio-fixture.html', import.meta.url).href}?path=${encodeURIComponent(path)}&developer`;
     await waitFor(() => frame.contentWindow.ready
       && frame.contentDocument.querySelector('#document').contentDocument?.body?.isContentEditable);
     doc = frame.contentDocument;

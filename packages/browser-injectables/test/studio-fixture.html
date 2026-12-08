@@ -50,7 +50,7 @@
   <div id="format-bar"><button data-command="bold">Bold</button><button data-command="createLink">Add link</button><button data-command="removeFormat">Clear formatting</button><select id="format-block"><option value="">Text style</option><option value="h2">Heading 2</option></select></div>
   <p id="status"></p><iframe id="document" sandbox="allow-same-origin allow-scripts"></iframe>
   </section>
-  <iframe id="preview"></iframe>
+  <div class="preview-context"></div><iframe id="preview"></iframe>
   <script type="module">
     window.model = {
       html: '<!doctype html><html><head><title>Keep title</title><meta name="description" content="Keep metadata"></head><body><main><div><table><tr><th>Hero</th></tr><tr><td><p>Original</p></td></tr></table></div></main></body></html>',
@@ -78,7 +78,22 @@
       let body = window.model;
       let ok = true;
       const request = new URL(url, location.origin);
-      if (request.pathname.endsWith('/session')) {
+      if (request.pathname.endsWith('/eds')) {
+        body = {
+          available: true,
+          previewOrigin: 'https://main--site--org.aem.page',
+          liveOrigin: 'https://main--site--org.aem.live',
+        };
+      } else if (request.pathname.includes('/eds/')) {
+        window.edsCalls ||= [];
+        window.edsCalls.push({ action: request.pathname.split('/').pop(), body: JSON.parse(options.body) });
+        if (window.edsGate) await window.edsGate;
+        if (window.edsFailure) {
+          return { ok: false, status: 403, async json() { return { message: 'EDS permission denied.' }; } };
+        }
+        const origin = request.pathname.endsWith('/publish') ? 'https://main--site--org.aem.live' : 'https://main--site--org.aem.page';
+        body = { url: window.edsResultUrl || new URL(JSON.parse(options.body).path, origin).href, message: 'EDS updated.' };
+      } else if (request.pathname.endsWith('/session')) {
         window.sessionRequests = (window.sessionRequests || 0) + 1;
         body = { token: window.sessionToken || 'session-token', project: { name: 'Craft <studio>' } };
       } else if (request.pathname.endsWith('/agents')) {
@@ -164,6 +179,9 @@
       }
       return { ok, async json() { return body; } };
     };
+    if (new URLSearchParams(window.location.search).has('developer')) {
+      document.body.dataset.developerTools = 'enabled';
+    }
     await import('../src/studio.js');
     window.ready = true;
   </script>

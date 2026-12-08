@@ -86,6 +86,13 @@ describe('Local content Studio browser', () => {
     frame.remove();
   });
 
+  it('keeps experimental developer tools out of the default authoring workspace', () => {
+    assert.isNull(doc.querySelector('#tab-developer'));
+    assert.isNull(doc.querySelector('#panel-developer'));
+    assert.isNull(doc.querySelector('#developer-workspace'));
+    assert.isFalse(doc.body.classList.contains('developer-active'));
+  });
+
   it('loads authoring styles inside the script-blocked document in every browser', async () => {
     await waitFor(() => editor.ownerDocument.styleSheets.length > 0);
     assert.equal(

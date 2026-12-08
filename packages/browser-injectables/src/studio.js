@@ -21,6 +21,7 @@ import { createDialog } from './studio-dialog.js';
 import { initChanges } from './studio-changes.js';
 import { initSites } from './studio-sites.js';
 import { initDeveloper } from './studio-developer.js';
+import { initEds } from './studio-eds.js';
 
 const route = '/.aem/cli/studio';
 const authoringStyles = new URL('./studio.css', import.meta.url).href;
@@ -179,10 +180,12 @@ async function confirmDiscard() {
 }
 
 function refreshPreview() {
-  previewFrame.src = pagePath;
+  const fresh = new URL(pagePath, window.location.origin);
+  fresh.searchParams.set('_studio', window.crypto.randomUUID());
+  previewFrame.src = fresh.href;
   const open = $('#open-preview');
   if (open) {
-    open.href = pagePath;
+    open.href = fresh.href;
   }
 }
 
@@ -807,8 +810,11 @@ const studio = {
 };
 
 try {
-  initDeveloper(studio);
+  if (document.body.dataset.developerTools === 'enabled') {
+    initDeveloper(studio);
+  }
   initChrome();
+  initEds(studio);
   initChanges(studio);
   initAgentWorkspace(studio);
   initPages(studio);

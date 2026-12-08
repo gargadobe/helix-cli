@@ -732,6 +732,10 @@ describe('Studio Changes panel', () => {
   });
 
   it('connects DA separately and publishes only the selected remote-reviewed files', async () => {
+    let previewRefreshes = 0;
+    studio.refreshPreview = () => {
+      previewRefreshes += 1;
+    };
     Object.assign(state.content, {
       mode: 'http', canConnect: true, canPublish: false, reviewed: [],
     });
@@ -761,11 +765,13 @@ describe('Studio Changes panel', () => {
       '/studio/changes/content/review', 'POST',
       { paths: ['index.html'], revision: 'content-review' },
     ]);
+    assert.equal(previewRefreshes, 0);
     panel.querySelector('[data-da-file]').click();
     assert.isTrue(panel.querySelector('[data-publish="content"]').disabled);
     panel.querySelector('[data-da-file]').click();
     panel.querySelector('[data-publish="content"]').click();
-    await waitFor(() => mutations.length === 3);
+    await waitFor(() => previewRefreshes === 1);
+    assert.equal(mutations.length, 3);
     assert.deepEqual(mutations[2], [
       '/studio/changes/publish/content', 'POST',
       { revision: 'content-review', message: 'Update code', paths: ['index.html'] },
