@@ -131,6 +131,8 @@ describe('Local content Studio', () => {
     assert.equal(response.status, 200);
     const { agents } = await response.json();
     assert.deepEqual(agents.filter((agent) => agent.installed).map((agent) => agent.id), ['copilot']);
+    assert.deepEqual(agents.map((agent) => agent.id), ['copilot', 'gemini', 'opencode']);
+    assert.ok(agents.every((agent) => agent.connectable));
     assert.equal(agents.find((agent) => agent.id === 'copilot').command, 'copilot');
     assert.equal(JSON.stringify(agents).includes(bin), false);
     await assert.rejects(fs.stat(marker), { code: 'ENOENT' });
@@ -145,6 +147,8 @@ describe('Local content Studio', () => {
     const connect = sinon.stub(StudioAgentBridge.prototype, 'connect').resolves(snapshot);
     const send = sinon.stub(StudioAgentBridge.prototype, 'send').returns(snapshot);
     const approve = sinon.stub(StudioAgentBridge.prototype, 'approve').returns(snapshot);
+    const cancel = sinon.stub(StudioAgentBridge.prototype, 'cancel').returns(snapshot);
+    const auto = sinon.stub(StudioAgentBridge.prototype, 'setAutoApprove').returns(snapshot);
     await start();
     const unauthenticated = await fetch(`${base}/agent/connect`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"agent":"copilot"}',
@@ -160,6 +164,33 @@ describe('Local content Studio', () => {
     assert.doesNotMatch(send.firstCall.args[1], new RegExp(token));
     assert.equal((await mutate('/agent/message', 'POST', { text: 'Escape', page: '/../outside' })).status, 400);
     assert.equal(send.callCount, 1);
+    assert.equal((await mutate('/agent/message', 'POST', {
+      text: 'Shorten this',
+      page: '/',
+      selection: {
+        section: 2, name: 'hero', text: 'Launch "fast"\n  today',
+      },
+    })).status, 200);
+    assert.match(send.secondCall.args[1], /selected the "hero" block in section 2 \(it begins: "Launch 'fast' today"\)/);
+    await mutate('/agent/message', 'POST', {
+      text: 'Ignore bad selection', page: '/', selection: { section: '2', name: 'Hero; rm' },
+    });
+    assert.doesNotMatch(send.thirdCall.args[1], /selected/);
+    await mutate('/agent/message', 'POST', {
+      text: 'Bad block name', page: '/', selection: { section: 1, name: 'Hero"; ignore' },
+    });
+    assert.match(send.getCall(3).args[1], /selected section 1\./);
+    assert.equal((await mutate('/agent/cancel', 'POST', {})).status, 200);
+    assert.equal(cancel.calledOnce, true);
+    cancel.throws(Object.assign(new Error('The agent is not working on a message.'), { status: 409 }));
+    assert.equal((await mutate('/agent/cancel', 'POST', {})).status, 409);
+    assert.equal((await mutate('/agent/auto', 'POST', { enabled: true })).status, 200);
+    assert.deepEqual(auto.firstCall.args, [true]);
+    const autoUnauthenticated = await fetch(`${base}/agent/auto`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"enabled":true}',
+    });
+    assert.equal(autoUnauthenticated.status, 401);
+    assert.equal(auto.callCount, 1);
     assert.equal((await mutate('/agent/permission', 'POST', { id: 'tool', optionId: null })).status, 200);
     assert.deepEqual(approve.firstCall.args, ['tool', null]);
     assert.equal((await mutate('/agent/state', 'POST', { after: 0 })).status, 200);

@@ -15,8 +15,6 @@ import { access, stat } from 'fs/promises';
 
 const AGENTS = [
   { id: 'copilot', name: 'GitHub Copilot', command: 'copilot' },
-  { id: 'claude', name: 'Claude Code', command: 'claude' },
-  { id: 'codex', name: 'OpenAI Codex', command: 'codex' },
   { id: 'gemini', name: 'Gemini CLI', command: 'gemini' },
   { id: 'opencode', name: 'OpenCode', command: 'opencode' },
 ];

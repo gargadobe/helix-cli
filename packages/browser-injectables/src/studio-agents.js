@@ -9,148 +9,534 @@
  * OF ANY KIND, either express or implied. See the License for the specific language
  * governing permissions and limitations under the License.
  */
+import { icon } from './studio-icons.js';
+import { renderMarkdown, lineDiff } from './studio-markdown.js';
+import {
+  isBlock, isSection, blockInfo, excerpt,
+} from './studio-model.js';
+
+const LAST_AGENT = 'aem-studio-agent';
+const AUTO_APPROVE = 'aem-studio-ai-auto';
+
+const TOOL_ICONS = {
+  edit: 'file',
+  read: 'read',
+  execute: 'terminal',
+  fetch: 'globe',
+  search: 'search',
+  delete: 'delete',
+  move: 'external',
+  think: 'sparkles',
+};
+const TOOL_STATUS = {
+  pending: 'Queued',
+  in_progress: 'Running',
+  completed: 'Done',
+  failed: 'Failed',
+  cancelled: 'Stopped',
+};
+const APPROVAL_TITLES = {
+  edit: 'Allow this file edit?',
+  delete: 'Allow this file deletion?',
+  move: 'Allow this file move?',
+  execute: 'Allow this command?',
+  fetch: 'Allow this web request?',
+};
+
+export const SUGGESTIONS = [
+  {
+    icon: 'blocks',
+    label: 'Create a block',
+    prompt: () => 'Create a new block for this project called ',
+  },
+  {
+    icon: 'wand',
+    label: "Improve this section's copy",
+    prompt: (selection) => (selection
+      ? 'Improve the copy in the selected content. Make it clearer, more concise and more engaging. Keep the meaning, the block structure and all links.'
+      : 'Improve the copy in the first section of this page. Make it clearer, more concise and more engaging. Keep the meaning, the block structure and all links.'),
+    send: true,
+  },
+  {
+    icon: 'image',
+    label: 'Generate alt text',
+    prompt: () => 'Add concise, descriptive alt text to every image on this page that is missing it or uses a generic description. Leave everything else unchanged.',
+    send: true,
+  },
+  {
+    icon: 'accessibility',
+    label: 'Check accessibility',
+    prompt: () => 'Review this page for accessibility issues such as heading order, vague link text, missing alt text and unclear labels. List what you find, then fix the content issues you can.',
+    send: true,
+  },
+  {
+    icon: 'translate',
+    label: 'Translate page',
+    prompt: () => 'Translate the text on this page into ',
+  },
+];
+
+const element = (tag, className, text) => {
+  const node = document.createElement(tag);
+  if (className) {
+    node.className = className;
+  }
+  if (text !== undefined) {
+    node.textContent = text;
+  }
+  return node;
+};
+
+const monogram = (id, name) => {
+  const initials = (name || id || 'AI').split(/\s+/).map((word) => word[0]).join('');
+  const mark = element('span', 'agent-monogram', initials.slice(0, 2).toUpperCase());
+  mark.dataset.agent = id || '';
+  mark.setAttribute('aria-hidden', 'true');
+  return mark;
+};
+
+const storage = {
+  get(key) {
+    try {
+      return window.localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key, value) {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch {
+      // Private browsing may disable persistent storage.
+    }
+  },
+};
+
+// WebKit needs explicit horizontal keyboard scrolling for preformatted regions.
+function scrollable(node, label) {
+  const region = node;
+  region.tabIndex = 0;
+  region.setAttribute('role', 'region');
+  region.setAttribute('aria-label', label);
+  region.addEventListener('keydown', (event) => {
+    const direction = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    if (direction && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      event.preventDefault();
+      region.scrollLeft += direction * 40;
+    }
+  });
+  return region;
+}
+
+function diffView(lines) {
+  const view = scrollable(element('div', 'agent-diff'), 'Proposed file changes');
+  for (const { kind, text } of lines) {
+    const line = element('span', 'diff-line', text || ' ');
+    line.dataset.kind = kind;
+    view.append(line);
+  }
+  return view;
+}
+
+function unifiedDiff(text) {
+  return text.split('\n').map((line) => {
+    let kind = 'same';
+    if (/^(\+\+\+|---)\s/.test(line) || line.startsWith('@@')) {
+      kind = 'meta';
+    } else if (line.startsWith('+')) {
+      kind = 'added';
+    } else if (line.startsWith('-')) {
+      kind = 'removed';
+    }
+    return { kind, text: line };
+  });
+}
 
 // eslint-disable-next-line import/prefer-default-export
 export function initAgentWorkspace(studio) {
   const $ = (selector) => document.querySelector(selector);
+  const dock = $('#panel-ai');
   const list = $('#agent-list');
-  if (!list) {
+  if (!dock || !list) {
     return;
   }
   const badge = $('#agent-status');
   const refresh = $('#agent-refresh');
+  const setup = $('#agent-workspace');
+  const conversation = $('#agent-conversation');
   const log = $('#agent-log');
   const permissions = $('#agent-permissions');
-  const conversation = $('#agent-conversation');
+  const form = $('#agent-form');
   const prompt = $('#agent-prompt');
   const send = $('#agent-send');
+  const stop = $('#agent-stop');
+  const auto = $('#agent-auto');
   const disconnect = $('#agent-disconnect');
+  const connection = $('#agent-connection');
+  const suggestions = $('#agent-suggestions');
+  const ended = $('#agent-ended');
+  const selectionChip = $('#agent-selection');
+  const pageChip = dock.querySelector('[data-chip="page"]');
+  const launcher = $('#tab-ai');
+  const typing = element('div', 'agent-typing');
+  typing.setAttribute('aria-hidden', 'true');
+  typing.append(element('span', 'agent-dots'), element('span', 'agent-typing-label'));
+  typing.firstChild.append(element('span'), element('span'), element('span'));
+  typing.hidden = true;
+  log.after(typing);
+
   let state = 'disconnected';
+  let activity = null;
+  let cancelling = false;
+  let autoApprove = false;
   let sequence = 0;
   let completedTurn = 0;
+  let primed = false;
   let loading = false;
   let timer;
   let permissionKey = '';
-  let activeAgent;
+  let activeAgent = storage.get(LAST_AGENT);
   let pendingApprovals = 0;
-  const names = new Map();
   let epoch = 0;
+  let messages = 0;
+  let selection = null;
+  let includeSelection = true;
+  let current = null;
+  const names = new Map();
+  const keyed = new Map();
 
   const action = (resource, body = {}) => studio.mutate(`${studio.route}/agent/${resource}`, 'POST', body);
   const showError = (error) => studio.message(error.message, true);
-  const syncButtons = () => {
-    $('#agent-workspace').hidden = state !== 'disconnected';
+  const agentName = (id = activeAgent) => names.get(id) || id || 'Agent';
+
+  const syncView = () => {
+    const connected = state !== 'disconnected';
+    const history = log.children.length > 0;
+    setup.hidden = connected || history;
+    conversation.hidden = !connected && !history;
+    ended.hidden = connected || !history;
+    form.hidden = !connected;
+    disconnect.hidden = !connected;
+    const working = state === 'working';
+    send.hidden = working;
     send.disabled = state !== 'ready' || pendingApprovals > 0;
-    disconnect.disabled = state === 'disconnected';
-    for (const button of list.querySelectorAll('button')) {
-      button.disabled = state !== 'disconnected';
+    stop.hidden = !working;
+    stop.disabled = cancelling;
+    if (auto) {
+      auto.checked = autoApprove;
+      auto.disabled = !['ready', 'working'].includes(state);
+      form.dataset.auto = String(autoApprove);
     }
-    const label = pendingApprovals && state !== 'disconnected' ? 'Awaiting your approval' : {
-      connecting: 'Connecting…',
-      ready: 'Ready for your next message',
-      working: 'Agent working…',
-      disconnected: 'Disconnected',
-    }[state] || state;
-    $('#agent-connection').textContent = state === 'disconnected' ? label : `${names.get(activeAgent) || activeAgent || 'Agent'} · ${label}`;
+    suggestions.hidden = state !== 'ready' || messages > 0 || pendingApprovals > 0;
+    for (const button of list.querySelectorAll('button')) {
+      button.disabled = connected;
+    }
+    let label = 'Not connected';
+    let indicator = state;
+    if (connected) {
+      label = {
+        connecting: `Connecting to ${agentName()}…`,
+        ready: `${agentName()} · Ready`,
+        working: `${agentName()} · ${cancelling ? 'Stopping…' : 'Working…'}`,
+      }[state] || state;
+      if (pendingApprovals) {
+        label = `${agentName()} · Awaiting your approval`;
+        indicator = 'approval';
+      } else if (autoApprove && state !== 'connecting') {
+        label += ' · Auto-approve on';
+      }
+    }
+    connection.textContent = label;
+    connection.dataset.state = indicator;
+    launcher?.setAttribute('data-agent-state', indicator);
+    typing.hidden = !working || pendingApprovals > 0;
+    let typingLabel = {
+      thinking: 'Thinking…', writing: 'Writing…', tool: 'Working on your project…',
+    }[activity] || 'Working…';
+    if (cancelling) {
+      typingLabel = 'Stopping…';
+    }
+    typing.lastChild.textContent = typingLabel;
   };
+
+  const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  const scrollToEnd = () => {
+    log.scrollTop = log.scrollHeight;
+  };
+
+  const message = (role) => {
+    const wrapper = element('div', `msg msg-${role}`);
+    wrapper.dataset.type = role === 'user' ? 'user' : 'assistant';
+    wrapper.setAttribute('aria-label', role === 'user' ? 'You' : agentName());
+    if (role !== 'user') {
+      wrapper.append(monogram(activeAgent, agentName()));
+    }
+    const body = element('div', 'msg-body');
+    wrapper.append(body);
+    log.append(wrapper);
+    return { wrapper, body, text: '' };
+  };
+
+  const toolGroup = () => {
+    const last = log.lastElementChild;
+    if (last?.classList.contains('tool-group')) {
+      return last;
+    }
+    const group = element('details', 'tool-group');
+    group.open = true;
+    const summary = element('summary');
+    summary.append(icon('tool'), element('span', 'tool-group-label'), element('span', 'tool-group-files'));
+    group.append(summary, element('ul', 'tool-list'));
+    log.append(group);
+    return group;
+  };
+
+  const updateGroup = (group) => {
+    const tools = [...group.querySelectorAll('.tool')];
+    const running = tools.some((tool) => ['pending', 'in_progress'].includes(tool.dataset.status));
+    const files = new Set(tools.flatMap((tool) => (tool.dataset.files ? tool.dataset.files.split('\n') : [])));
+    const label = group.querySelector('.tool-group-label');
+    const count = group.querySelector('.tool-group-files');
+    group.setAttribute('data-running', String(running));
+    label.textContent = `${running ? 'Working' : 'Used'} · ${tools.length} step${tools.length === 1 ? '' : 's'}`;
+    count.textContent = files.size ? `${files.size} file${files.size === 1 ? '' : 's'}` : '';
+  };
+
+  const renderTool = (event) => {
+    let node = keyed.get(event.id);
+    if (!node) {
+      const group = toolGroup();
+      node = element('li', 'tool');
+      node.append(icon(TOOL_ICONS[event.kind] || 'tool'), element('span', 'tool-title'), element('span', 'tool-files'), element('span', 'tool-status'));
+      group.querySelector('.tool-list').append(node);
+      keyed.set(event.id, node);
+    }
+    node.dataset.status = event.status || 'pending';
+    node.dataset.kind = event.kind || 'other';
+    node.querySelector('.tool-title').textContent = event.title || event.text || 'Tool';
+    const files = event.files || [];
+    node.dataset.files = files.join('\n');
+    node.querySelector('.tool-files').replaceChildren(...files.slice(0, 3).map((file) => {
+      const code = element('code', '', file.split('/').pop());
+      code.title = file;
+      return code;
+    }), ...(files.length > 3 ? [element('span', 'hint', `+${files.length - 3}`)] : []));
+    const status = node.querySelector('.tool-status');
+    status.textContent = TOOL_STATUS[node.dataset.status] || node.dataset.status;
+    if (event.autoApproved && !node.querySelector('.tool-auto')) {
+      const marker = element('span', 'tool-auto', 'Auto');
+      marker.title = 'Approved automatically';
+      status.before(marker);
+    }
+    updateGroup(node.closest('.tool-group'));
+  };
+
+  const renderPlan = (event) => {
+    let card = keyed.get(event.id);
+    if (!card) {
+      card = element('section', 'plan-card');
+      card.setAttribute('aria-label', 'Agent plan');
+      const head = element('div', 'plan-head');
+      head.append(element('strong', '', 'Plan'), element('span', 'plan-progress'));
+      card.append(head, element('ol', 'plan-list'));
+      log.append(card);
+      keyed.set(event.id, card);
+    }
+    const entries = event.entries || [];
+    const done = entries.filter((entry) => entry.status === 'completed').length;
+    card.querySelector('.plan-progress').textContent = `${done} of ${entries.length} done`;
+    card.querySelector('.plan-list').replaceChildren(...entries.map((entry) => {
+      const item = element('li', '', entry.content);
+      item.dataset.status = entry.status;
+      item.prepend(element('span', 'plan-check'));
+      return item;
+    }));
+  };
+
+  const renderTurn = (event) => {
+    log.querySelectorAll('.tool-group').forEach((group) => {
+      if (group.querySelectorAll('.tool').length > 3) {
+        group.removeAttribute('open');
+      }
+    });
+    const stopped = event.stopReason === 'cancelled';
+    const card = element('section', 'turn-card');
+    card.dataset.type = 'turn';
+    card.dataset.stopped = String(stopped);
+    const head = element('div', 'turn-head');
+    head.append(icon(stopped ? 'stop' : 'check'), element('strong', '', stopped ? 'Stopped' : 'Done'), element('span', 'hint', event.text));
+    card.append(head);
+    const files = event.files || [];
+    if (files.length) {
+      const changed = element('ul', 'turn-files');
+      changed.setAttribute('aria-label', 'Files changed in this turn');
+      changed.append(...files.map((file) => {
+        const item = element('li');
+        item.append(icon('file'), element('code', '', file));
+        return item;
+      }));
+      card.append(changed);
+    }
+    const tools = element('div', 'tools');
+    const review = element('button', 'small', 'Review changes');
+    review.type = 'button';
+    review.prepend(icon('changes'));
+    review.addEventListener('click', () => {
+      studio.showTab('changes');
+      document.querySelector('#tab-changes')?.focus();
+    });
+    tools.append(review);
+    if (studio.pagePath) {
+      const reload = element('button', 'small quiet', 'Reload page');
+      reload.type = 'button';
+      reload.prepend(icon('refresh'));
+      reload.addEventListener('click', () => studio.open(studio.pagePath));
+      tools.append(reload);
+    }
+    card.append(tools);
+    log.append(card);
+  };
+
+  const renderNote = (event) => {
+    const note = element('p', `agent-note agent-note-${event.type}`);
+    note.dataset.type = event.type;
+    if (event.type === 'error') {
+      note.setAttribute('role', 'alert');
+      note.append(icon('alert'));
+    }
+    note.append(element('span', '', event.text));
+    log.append(note);
+  };
+
+  const renderPermission = (permission) => {
+    const tool = permission.tool || {};
+    const input = tool.rawInput || {};
+    const card = element('section', 'approval-card');
+    const head = element('div', 'approval-head');
+    head.append(icon(TOOL_ICONS[tool.kind] || 'tool'));
+    const titles = element('div');
+    titles.append(element('h3', '', APPROVAL_TITLES[tool.kind] || 'Allow this tool request?'), element('p', 'agent-tool-title', tool.title || tool.kind || 'Review this tool request'));
+    head.append(titles);
+    card.append(head);
+    const contentDiff = (tool.content || []).find((entry) => entry?.type === 'diff');
+    const file = element('code', 'approval-file', input.fileName || input.path || contentDiff?.path || tool.locations?.[0]?.path || '');
+    file.hidden = !file.textContent;
+    card.append(file);
+    let detail;
+    if (tool.kind === 'edit' && typeof input.diff === 'string') {
+      detail = diffView(unifiedDiff(input.diff));
+    } else if (contentDiff) {
+      detail = diffView(lineDiff(contentDiff.oldText, contentDiff.newText));
+    } else if (typeof input.command === 'string') {
+      detail = scrollable(element('pre', 'approval-command', `$ ${input.command}`), 'Command to run');
+    } else {
+      detail = scrollable(element('pre', 'approval-json', JSON.stringify(tool, null, 2)), 'Tool request details');
+    }
+    card.append(detail);
+    const buttons = element('div', 'approval-actions');
+    const choose = (optionId) => {
+      const expected = epoch;
+      buttons.querySelectorAll('button').forEach((button) => button.setAttribute('disabled', ''));
+      action('permission', { id: permission.id, optionId })
+        // eslint-disable-next-line no-use-before-define
+        .then((result) => render(result, expected)).catch((error) => {
+          if (expected !== epoch) {
+            return;
+          }
+          permissionKey = '';
+          showError(error);
+        });
+    };
+    const allow = permission.options.find((option) => option.kind === 'allow_once');
+    const reject = permission.options.find((option) => option.kind === 'reject_once');
+    if (allow) {
+      const button = element('button', 'primary', 'Allow');
+      button.type = 'button';
+      button.dataset.approval = 'allow';
+      button.dataset.tip = 'Allow once (Ctrl / ⌘ Enter)';
+      button.prepend(icon('check'));
+      button.addEventListener('click', () => choose(allow.optionId));
+      const all = element('button', '', 'Allow all');
+      all.type = 'button';
+      all.dataset.approval = 'all';
+      all.dataset.tip = 'Allow this and every later request in this conversation';
+      all.prepend(icon('check'));
+      all.addEventListener('click', () => {
+        buttons.querySelectorAll('button').forEach((other) => other.setAttribute('disabled', ''));
+        // eslint-disable-next-line no-use-before-define
+        setAuto(true);
+      });
+      buttons.append(button, all);
+    }
+    const deny = element('button', '', 'Deny');
+    deny.type = 'button';
+    deny.dataset.approval = 'deny';
+    deny.prepend(icon('close'));
+    deny.addEventListener('click', () => choose(reject ? reject.optionId : null));
+    buttons.append(deny);
+    card.append(buttons);
+    const full = element('details', 'approval-raw');
+    full.hidden = detail.classList.contains('approval-json');
+    const raw = scrollable(element('pre', '', JSON.stringify(tool, null, 2)), 'Full tool request JSON');
+    full.append(element('summary', '', 'Full request'), raw);
+    card.append(full);
+    return card;
+  };
+
   const render = async (snapshot, expected = epoch) => {
     if (expected !== epoch) {
       return;
     }
     state = snapshot.state;
-    activeAgent = snapshot.agent;
+    activeAgent = snapshot.agent || activeAgent;
+    activity = snapshot.activity || null;
+    cancelling = Boolean(snapshot.cancelling);
+    autoApprove = Boolean(snapshot.autoApprove);
     pendingApprovals = snapshot.permissions.length;
-    syncButtons();
-    conversation.hidden = state === 'disconnected' && !snapshot.events.length && !log.children.length;
-    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
-    for (const event of snapshot.events.filter((entry) => entry.sequence > sequence)) {
-      sequence = event.sequence;
-      let entry = log.lastElementChild;
-      if (event.type !== 'assistant' || entry?.dataset.type !== 'assistant') {
-        entry = document.createElement('p');
-        entry.dataset.type = event.type;
-        if (event.type === 'user') {
-          entry.setAttribute('aria-label', 'You');
-        } else if (event.type === 'assistant') {
-          entry.setAttribute('aria-label', 'Agent');
+    const follow = nearBottom();
+    const touched = new Set();
+    const after = sequence;
+    for (const event of snapshot.events.filter((entry) => entry.sequence > after)) {
+      sequence = Math.max(sequence, event.sequence);
+      if (event.id && event.type === 'tool') {
+        renderTool(event);
+      } else if (event.id && event.type === 'plan') {
+        renderPlan(event);
+      } else if (event.type === 'assistant') {
+        if (!current || log.lastElementChild !== current.wrapper) {
+          current = message('agent');
         }
-        log.append(entry);
+        current.text += event.text;
+        touched.add(current);
+      } else if (event.type === 'user') {
+        messages += 1;
+        current = null;
+        message('user').body.textContent = event.text;
+      } else if (event.type === 'turn') {
+        current = null;
+        renderTurn(event);
+      } else {
+        current = null;
+        renderNote(event);
       }
-      entry.append(document.createTextNode(event.text));
     }
-    if (nearBottom) {
-      log.scrollTop = log.scrollHeight;
-    }
+    touched.forEach((entry) => entry.body.replaceChildren(renderMarkdown(entry.text)));
     const nextPermissionKey = JSON.stringify(snapshot.permissions);
     if (permissionKey !== nextPermissionKey) {
       permissionKey = nextPermissionKey;
-      permissions.replaceChildren(...snapshot.permissions.map((permission) => {
-        const card = document.createElement('section');
-        const heading = document.createElement('h3');
-        heading.textContent = 'Tool approval requested';
-        const title = document.createElement('p');
-        title.className = 'agent-tool-title';
-        title.textContent = permission.tool.title || permission.tool.kind || 'Review this tool request';
-        const input = permission.tool.rawInput || {};
-        const file = document.createElement('code');
-        file.textContent = input.fileName || input.path || '';
-        file.hidden = !file.textContent;
-        const detail = document.createElement('pre');
-        const diff = permission.tool.kind === 'edit' && typeof input.diff === 'string' ? input.diff : null;
-        detail.textContent = diff || JSON.stringify(permission.tool, null, 2);
-        detail.className = diff ? 'agent-diff' : '';
-        detail.tabIndex = 0;
-        detail.setAttribute('role', 'region');
-        detail.setAttribute('aria-label', diff ? 'Proposed file changes' : 'Tool request details');
-        if (diff) {
-          // WebKit needs explicit horizontal keyboard scrolling for preformatted regions.
-          detail.addEventListener('keydown', (event) => {
-            const direction = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
-            if (direction && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-              event.preventDefault();
-              detail.scrollLeft += direction * 40;
-            }
-          });
-        }
-        const full = document.createElement('details');
-        full.hidden = !diff;
-        const summary = document.createElement('summary');
-        summary.textContent = 'Full tool request';
-        const raw = document.createElement('pre');
-        raw.tabIndex = 0;
-        raw.setAttribute('role', 'region');
-        raw.setAttribute('aria-label', 'Full tool request JSON');
-        raw.textContent = JSON.stringify(permission.tool, null, 2);
-        full.append(summary, raw);
-        const buttons = document.createElement('div');
-        buttons.className = 'tools';
-        const choose = (optionId) => {
-          const current = epoch;
-          buttons.querySelectorAll('button').forEach((button) => button.setAttribute('disabled', ''));
-          action('permission', { id: permission.id, optionId })
-            .then((result) => render(result, current)).catch((error) => {
-              if (current !== epoch) {
-                return;
-              }
-              permissionKey = '';
-              showError(error);
-            });
-        };
-        for (const option of permission.options) {
-          const button = document.createElement('button');
-          button.type = 'button';
-          button.textContent = option.kind === 'allow_once' ? 'Allow once' : 'Deny once';
-          button.addEventListener('click', () => choose(option.optionId));
-          buttons.append(button);
-        }
-        const deny = document.createElement('button');
-        deny.type = 'button';
-        deny.textContent = 'Cancel request';
-        deny.addEventListener('click', () => choose(null));
-        buttons.append(deny);
-        card.append(heading, title, file, detail, buttons, full);
-        return card;
-      }));
+      const focused = dock.contains(document.activeElement);
+      permissions.replaceChildren(...snapshot.permissions.map(renderPermission));
+      if (focused && snapshot.permissions.length) {
+        permissions.querySelector('[data-approval]')?.focus();
+      }
+    }
+    syncView();
+    if (follow || snapshot.events.some((event) => event.type === 'user')) {
+      scrollToEnd();
+    }
+    if (!primed) {
+      primed = true;
+      completedTurn = snapshot.turn;
     }
     if (snapshot.turn > completedTurn) {
       completedTurn = snapshot.turn;
@@ -163,77 +549,121 @@ export function initAgentWorkspace(studio) {
       }
     }
   };
+
   const poll = async () => {
     clearTimeout(timer);
-    const current = epoch;
+    const expected = epoch;
     try {
-      await render(await action('state', { after: sequence }), current);
+      await render(await action('state', { after: sequence }), expected);
     } catch (error) {
-      if (current !== epoch) {
+      if (expected !== epoch) {
         return;
       }
       showError(error);
       state = 'disconnected';
-      syncButtons();
+      syncView();
     }
-    if (current === epoch && state !== 'disconnected') {
-      timer = setTimeout(poll, 700);
+    if (expected === epoch && state !== 'disconnected') {
+      timer = setTimeout(poll, state === 'working' ? 500 : 1200);
     }
   };
-  const connect = async (agent) => {
-    epoch += 1;
-    const current = epoch;
-    clearTimeout(timer);
-    state = 'connecting';
-    activeAgent = agent;
-    pendingApprovals = 0;
-    sequence = 0;
-    completedTurn = 0;
+
+  const setAuto = async (enabled) => {
+    const expected = epoch;
+    storage.set(AUTO_APPROVE, String(enabled));
+    autoApprove = enabled;
+    syncView();
+    try {
+      await render(await action('auto', { enabled }), expected);
+    } catch (error) {
+      if (expected === epoch) {
+        permissionKey = '';
+        showError(error);
+        poll();
+      }
+    }
+  };
+
+  const resetConversation = () => {
     log.replaceChildren();
     permissions.replaceChildren();
+    keyed.clear();
+    current = null;
+    messages = 0;
+    sequence = 0;
     permissionKey = '';
+  };
+
+  const connect = async (agent) => {
+    epoch += 1;
+    const expected = epoch;
+    clearTimeout(timer);
+    resetConversation();
+    state = 'connecting';
+    activeAgent = agent;
+    storage.set(LAST_AGENT, agent);
+    pendingApprovals = 0;
+    completedTurn = 0;
+    primed = true;
     conversation.hidden = false;
-    syncButtons();
+    syncView();
+    setup.hidden = true;
+    conversation.hidden = false;
     try {
-      await render(await action('connect', { agent }), current);
-      if (current === epoch) {
+      await render(await action('connect', { agent }), expected);
+      if (expected === epoch && storage.get(AUTO_APPROVE) === 'true') {
+        await render(await action('auto', { enabled: true }), expected);
+      }
+      if (expected === epoch) {
         poll();
         prompt.focus();
       }
     } catch (error) {
-      if (current !== epoch) {
+      if (expected !== epoch) {
         return;
       }
       state = 'disconnected';
-      syncButtons();
+      syncView();
       showError(error);
     }
   };
+
   const load = async () => {
     if (loading) {
       return;
     }
     loading = true;
-    badge.textContent = 'Checking local agents…';
+    badge.textContent = 'Checking…';
     refresh.disabled = true;
     list.setAttribute('aria-busy', 'true');
     try {
       const { agents } = await studio.request(`${studio.route}/agents`);
       agents.forEach((agent) => names.set(agent.id, agent.name));
-      const installed = agents.filter((agent) => agent.installed);
-      list.replaceChildren(...installed.map((agent) => {
-        const item = document.createElement('li');
-        const title = document.createElement('strong');
-        title.textContent = agent.name;
-        const command = document.createElement('code');
-        command.textContent = agent.command;
-        const hint = document.createElement('span');
-        hint.textContent = agent.connectable ? 'Native local-agent connection' : 'Detected; no native ACP adapter yet';
-        item.append(title, command, hint);
-        if (agent.connectable) {
-          const button = document.createElement('button');
+      const installed = agents.filter((agent) => agent.installed && agent.connectable !== false);
+      const last = storage.get(LAST_AGENT);
+      const ordered = [...agents].sort((a, b) => (Number(b.id === last) - Number(a.id === last))
+        || (Number(Boolean(b.installed)) - Number(Boolean(a.installed))));
+      const recommended = installed.find((agent) => agent.id === last) || installed[0];
+      list.replaceChildren(...ordered.map((agent) => {
+        const usable = agent.installed && agent.connectable !== false;
+        const item = element('li', 'agent-card');
+        item.dataset.installed = String(usable);
+        const text = element('div', 'agent-card-text');
+        const title = element('strong', '', agent.name);
+        if (agent.id === last && usable) {
+          title.append(element('span', 'agent-tag', 'Last used'));
+        }
+        const detail = element('span', 'hint');
+        if (usable) {
+          detail.append(element('code', '', agent.command), document.createTextNode(' · Ready'));
+        } else {
+          detail.append(document.createTextNode('Install '), element('code', '', agent.command), document.createTextNode(', then restart aem up'));
+        }
+        text.append(title, detail);
+        item.append(monogram(agent.id, agent.name), text);
+        if (usable) {
+          const button = element('button', agent === recommended ? 'primary small' : 'small', 'Connect');
           button.type = 'button';
-          button.textContent = 'Connect';
           button.setAttribute('aria-label', `Connect ${agent.name}`);
           button.addEventListener('click', () => connect(agent.id));
           item.append(button);
@@ -242,62 +672,181 @@ export function initAgentWorkspace(studio) {
       }));
       badge.textContent = `${installed.length} local agent${installed.length === 1 ? '' : 's'} found`;
       if (!installed.length) {
-        const empty = document.createElement('li');
-        empty.textContent = 'No supported CLI found. Looking for copilot, claude, codex, gemini, or opencode on PATH. Restart the dev server if your PATH changed.';
-        list.append(empty);
+        const empty = element('li', 'agent-empty', 'No supported CLI found. Install GitHub Copilot, Gemini CLI or OpenCode, then restart aem up so it is on PATH.');
+        list.prepend(empty);
       }
-      syncButtons();
+      syncView();
     } catch (error) {
       badge.textContent = 'Discovery unavailable';
-      const failure = document.createElement('li');
-      failure.textContent = `${error.message || 'Unable to discover local agents.'} Use Refresh agents to try again.`;
-      list.replaceChildren(failure);
+      list.replaceChildren(element('li', 'agent-empty', `${error.message || 'Unable to discover local agents.'} Use Refresh agents to try again.`));
     } finally {
       loading = false;
       refresh.disabled = false;
       list.setAttribute('aria-busy', 'false');
     }
   };
-  refresh.addEventListener('click', load);
-  disconnect.addEventListener('click', async () => {
-    epoch += 1;
-    const current = epoch;
-    clearTimeout(timer);
-    disconnect.disabled = true;
-    send.disabled = true;
-    try {
-      await render(await action('disconnect'), current);
-      studio.emit('project-changed');
-      studio.refreshPreview();
-    } catch (error) {
-      showError(error);
-      syncButtons();
-      poll();
+
+  const describeSelection = (node) => {
+    let target = node;
+    while (target && !isBlock(target) && !isSection(target)) {
+      target = target.parentElement;
     }
-  });
-  $('#agent-form').addEventListener('submit', async (event) => {
-    event.preventDefault();
+    if (!target) {
+      return null;
+    }
+    const section = isSection(target) ? target : target.parentElement;
+    const index = [...section.parentElement.children].filter(isSection).indexOf(section) + 1;
+    const name = isBlock(target) ? blockInfo(target).name : null;
+    return {
+      section: index,
+      ...(name ? { name } : {}),
+      text: excerpt(target, 300),
+      label: name ? `${name.replace(/-/g, ' ')} · section ${index}` : `Section ${index}`,
+    };
+  };
+
+  const syncContext = () => {
+    pageChip.hidden = !studio.pagePath;
+    selectionChip.hidden = !selection || !studio.pagePath;
+    if (selection) {
+      selectionChip.replaceChildren(icon(selection.name ? 'block' : 'section'), element('span', '', selection.label), icon(includeSelection ? 'close' : 'add'));
+      selectionChip.setAttribute('aria-pressed', String(includeSelection));
+      selectionChip.setAttribute('aria-label', `${includeSelection ? 'Exclude' : 'Include'} selection: ${selection.label}`);
+      selectionChip.dataset.tip = includeSelection ? 'Sent with your message. Click to exclude.' : 'Not sent. Click to include.';
+    }
+  };
+
+  const renderSuggestions = () => {
+    suggestions.querySelector('.agent-suggestion-list').replaceChildren(...SUGGESTIONS.map((suggestion) => {
+      const button = element('button', 'agent-suggestion', suggestion.label);
+      button.type = 'button';
+      button.prepend(icon(suggestion.icon));
+      button.addEventListener('click', () => {
+        prompt.value = suggestion.prompt(includeSelection ? selection : null);
+        prompt.dispatchEvent(new Event('input'));
+        if (suggestion.send && state === 'ready') {
+          form.requestSubmit();
+        } else {
+          prompt.focus();
+          prompt.setSelectionRange(prompt.value.length, prompt.value.length);
+        }
+      });
+      return button;
+    }));
+  };
+
+  const submit = async () => {
     if (state !== 'ready' || pendingApprovals || !prompt.value.trim()) {
       return;
     }
     const text = prompt.value;
-    const current = epoch;
+    const expected = epoch;
     state = 'working';
-    syncButtons();
+    activity = 'thinking';
+    syncView();
+    const body = { text, page: studio.pagePath };
+    if (selection && includeSelection && studio.pagePath) {
+      body.selection = { section: selection.section, name: selection.name, text: selection.text };
+    }
     try {
-      await render(await action('message', { text, page: studio.pagePath }), current);
-      if (current === epoch) {
+      await render(await action('message', body), expected);
+      if (expected === epoch) {
         prompt.value = '';
+        prompt.dispatchEvent(new Event('input'));
+        scrollToEnd();
         poll();
       }
     } catch (error) {
-      if (current !== epoch) {
+      if (expected !== epoch) {
         return;
       }
       state = 'ready';
-      syncButtons();
+      syncView();
       showError(error);
     }
+  };
+
+  renderSuggestions();
+  syncContext();
+  syncView();
+
+  refresh.addEventListener('click', load);
+  disconnect.addEventListener('click', async () => {
+    epoch += 1;
+    const expected = epoch;
+    clearTimeout(timer);
+    disconnect.disabled = true;
+    send.disabled = true;
+    try {
+      await render(await action('disconnect'), expected);
+      studio.emit('project-changed');
+      studio.refreshPreview();
+    } catch (error) {
+      showError(error);
+      syncView();
+      poll();
+    } finally {
+      disconnect.disabled = false;
+    }
+  });
+  stop.addEventListener('click', async () => {
+    const expected = epoch;
+    cancelling = true;
+    syncView();
+    try {
+      await render(await action('cancel'), expected);
+    } catch (error) {
+      if (expected === epoch) {
+        showError(error);
+      }
+    }
+  });
+  $('#agent-reconnect').addEventListener('click', () => {
+    if (activeAgent) {
+      connect(activeAgent);
+    }
+  });
+  $('#agent-choose').addEventListener('click', () => {
+    resetConversation();
+    syncView();
+    load();
+  });
+  auto?.addEventListener('change', () => setAuto(auto.checked));
+  selectionChip.addEventListener('click', () => {
+    includeSelection = !includeSelection;
+    syncContext();
+  });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    submit();
+  });
+  prompt.addEventListener('input', () => {
+    prompt.style.height = 'auto';
+    prompt.style.height = `${Math.min(prompt.scrollHeight, 220)}px`;
+  });
+  prompt.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      submit();
+    }
+  });
+  dock.addEventListener('keydown', (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && pendingApprovals) {
+      event.preventDefault();
+      permissions.querySelector('[data-approval="allow"]:not(:disabled)')?.click();
+    } else if (event.key === 'Escape' && !event.defaultPrevented
+      && !(event.target === prompt && prompt.value) && !event.target.closest('details[open] > summary')) {
+      studio.closeAgent?.();
+    }
+  });
+  studio.on('select', (node) => {
+    selection = node ? describeSelection(node) : null;
+    includeSelection = true;
+    syncContext();
+  });
+  studio.on('page', () => {
+    selection = null;
+    syncContext();
   });
   studio.on('agent-open', () => {
     load();

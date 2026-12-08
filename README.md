@@ -271,27 +271,39 @@ Focused dividers support Left/Right arrows, Shift for larger steps, and Home/End
 for their limits. Double-click a divider to reset the layout. Widths are remembered
 in the browser; narrow screens retain the Edit/Preview switch.
 
-The AI icons in the left rail and top-right toolbar open the same **AI workspace**.
-It discovers installed GitHub Copilot, Claude Code, OpenAI Codex, Gemini CLI,
-and OpenCode executables on the development server's `PATH`, without running
-them or reading credentials. Refresh the inventory with **Refresh agents**.
-Choose **Connect** for Copilot, Gemini CLI, or OpenCode to start a native
-[Agent Client Protocol](https://agentclientprotocol.com/) conversation in this
-project. Send a message, review tool requests with one-time **Allow** or **Deny**,
-and continue with follow-up messages in the same agent session. Completed turns
-refresh the block catalog, page list, and rendered preview. The editor reloads
-only when there are no unsaved browser edits; otherwise Studio preserves those
-edits and asks you to review the disk changes.
-**Disconnect** stops the conversation, but does not undo files already changed.
+The **Ask AI** button in the left rail opens the **AI assistant** in
+place of the sidebar panel. It is wider than the other panels and remembers its
+own width when you drag the sidebar divider; press Escape or the close button to
+return to the previous panel. It discovers installed GitHub Copilot, Gemini CLI, and OpenCode
+executables on the development server's `PATH`, without running them or reading
+credentials, and remembers the agent you used last. Choose **Connect** to start a
+native [Agent Client Protocol](https://agentclientprotocol.com/) conversation in
+this project. Pick a quick prompt or type a message (Enter sends, Shift+Enter adds
+a line). The current page and the block or section selected in the editor are sent
+as context; click the selection chip to leave it out. Replies render formatted
+text, tool activity is grouped into a live step list, and plans show as a
+checklist. Tool requests appear as approval cards with a colored diff or the
+command to run; choose **Allow** (Ctrl/⌘ Enter) or **Deny** for each one, or
+**Allow all** to approve it and every later request. The **Auto-approve** switch
+under the message box does the same for the whole conversation: Studio answers
+each request with the agent's one-time allow option, marks those steps **Auto**,
+and remembers the switch for your next conversation. **Stop**
+cancels the current turn without ending the conversation. Each finished turn lists
+the files it changed with a shortcut to **Review changes**, and refreshes the
+block catalog, page list, and rendered preview. The editor reloads only when there
+are no unsaved browser edits; otherwise Studio preserves those edits and asks you
+to review the disk changes.
+**Disconnect** ends the conversation, but does not undo files already changed.
 An idle connection closes after 30 minutes.
 
 The agent uses its existing CLI sign-in and configuration. Connecting may send
 project content to its configured model and lets its tools modify files under
 the CLI's existing permissions; this is **not a sandbox**. Studio does not add
-auto-approval flags or persist permission grants. Check every requested command
-or diff, and review Git changes before publishing. Claude Code and Codex are
-detected but have no native ACP adapter in this prototype. Restart the server
-if newly installed tools are absent from its PATH.
+CLI auto-approval flags or persist permission grants in the CLI's configuration.
+Auto-approve also runs commands without asking, so use it only with trusted
+projects and prompts. Check requested commands or diffs, and review Git changes
+before publishing. Restart the server if newly
+installed tools are absent from its PATH.
 
 Studio is disabled by default and requires a loopback bind address. It is an
 experimental authoring workbench, not a visual CSS designer, collaboration

@@ -32,7 +32,27 @@ function fail(status, message) {
   throw Object.assign(new Error(message), { status });
 }
 
-const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-dialog.js', 'studio-changes.js', 'studio-comparison.js', 'studio.css'];
+/**
+ * Describes the author's selected block or section for the agent. Values come from the
+ * browser, so only a validated block name, a section number and a short excerpt are used.
+ */
+export function describeSelection(selection) {
+  if (!selection || typeof selection !== 'object') {
+    return '';
+  }
+  const { section } = selection;
+  if (!Number.isSafeInteger(section) || section < 1 || section > 1000) {
+    return '';
+  }
+  const name = typeof selection.name === 'string' && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(selection.name)
+    ? selection.name.slice(0, 64) : null;
+  const text = typeof selection.text === 'string'
+    ? selection.text.replace(/\s+/g, ' ').trim().slice(0, 300).replace(/"/g, "'") : '';
+  const target = name ? `the "${name}" block in section ${section}` : `section ${section}`;
+  return ` The author has selected ${target}${text ? ` (it begins: "${text}")` : ''}. Apply requests about "this", "the selection" or "this section" to that content.`;
+}
+
+const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-markdown.js', 'studio-dialog.js', 'studio-changes.js', 'studio-comparison.js', 'studio.css'];
 
 const SHELL = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -56,7 +76,7 @@ const SHELL = `<!doctype html>
 <button id="redo" type="button" class="icon-button" data-icon="redo" data-tip="Redo (Ctrl Y / ⌘ Shift Z)" aria-label="Redo" disabled></button>
 <button id="reload" type="button" class="icon-button" data-icon="refresh" data-tip="Reload from disk" aria-label="Reload from disk"></button>
 <button id="save" type="button" class="primary" data-icon="save" data-tip="Save locally (Ctrl / ⌘ S)" aria-label="Save" disabled>Save</button>
-<button id="open-ai" type="button" class="icon-button ai-launcher" data-icon="sparkles" data-tip="AI workspace" aria-label="Open AI workspace" aria-controls="panel-ai" aria-expanded="false"></button></div></header>
+</div></header>
 <main class="workspace-shell" id="studio-workspace" tabindex="-1">
 <div id="workspace-notice" class="workspace-notice" role="alert" hidden>
 <div><strong>Action needed</strong><span id="notice-message"></span></div>
@@ -67,7 +87,7 @@ const SHELL = `<!doctype html>
 <button role="tab" type="button" id="tab-outline" aria-controls="panel-outline" aria-selected="true" data-icon="outline" aria-label="Outline"><span aria-hidden="true">Outline</span></button>
 <button role="tab" type="button" id="tab-blocks" aria-controls="panel-blocks" aria-selected="false" tabindex="-1" data-icon="blocks" aria-label="Blocks"><span aria-hidden="true">Blocks</span></button>
 <button role="tab" type="button" id="tab-changes" aria-controls="panel-changes" aria-selected="false" tabindex="-1" data-icon="changes" aria-label="Changes"><span aria-hidden="true">Changes</span></button>
-<button role="tab" type="button" id="tab-ai" aria-controls="panel-ai" aria-selected="false" tabindex="-1" data-icon="sparkles" aria-label="AI workspace"><span aria-hidden="true">AI</span></button></nav>
+<button role="tab" type="button" id="tab-ai" class="ai-tab" aria-controls="panel-ai" aria-selected="false" tabindex="-1" data-icon="sparkles" data-agent-state="disconnected" aria-label="Ask AI"><span aria-hidden="true">Ask AI</span></button></nav>
 <aside class="sidebar">
 <section role="tabpanel" id="panel-pages" aria-labelledby="tab-pages" hidden>
 <div class="panel-head"><h2>Pages <span id="page-count" class="count" aria-label="Local page count"></span></h2>
@@ -113,26 +133,41 @@ const SHELL = `<!doctype html>
 <div id="changes-list"></div>
 <dialog id="changes-diff" class="studio-dialog changes-diff" aria-label="Saved file comparison" hidden></dialog>
 </section>
-<section role="tabpanel" id="panel-ai" aria-labelledby="tab-ai" hidden>
-<div class="panel-head"><h2 id="ai-heading" tabindex="-1">AI workspace</h2></div>
-<div class="agent-context"><span id="agent-status" class="badge" role="status">Not checked</span>
-<p>Current page <code id="agent-page">No page open</code></p></div>
-<div id="agent-workspace" class="agent-workspace">
-<h3>Connect a local agent</h3>
-<p>Use your existing CLI account to edit this project and review requested tool approvals.</p>
-<ul id="agent-list" class="agent-list" aria-label="Local agents"></ul>
-<button id="agent-refresh" type="button" class="quiet with-text" data-icon="refresh">Refresh agents</button>
-<p class="hint">Connecting starts the local CLI in this project. Its configured model may receive project content, and its tools can modify files. Existing CLI permissions still apply. Review requested tool approvals and your Git diff; this is not a sandbox.</p>
-</div>
+<section role="tabpanel" id="panel-ai" class="ai-panel" aria-labelledby="ai-heading" hidden>
+<div class="ai-panel-head"><span class="ai-mark" data-icon="sparkles" aria-hidden="true"></span>
+<div class="ai-panel-title"><h2 id="ai-heading" tabindex="-1">AI assistant</h2>
+<span id="agent-connection" class="ai-connection" data-state="disconnected" role="status" aria-live="polite">Not connected</span></div>
+<button id="agent-disconnect" type="button" class="icon-button" data-icon="power" data-tip="Disconnect agent" aria-label="Disconnect agent" hidden></button>
+<button id="ai-close" type="button" class="icon-button" data-icon="close" data-tip="Close (Esc)" aria-label="Close AI assistant"></button></div>
+<div id="agent-workspace" class="agent-setup">
+<div class="agent-hero"><span class="agent-hero-mark" data-icon="sparkles" aria-hidden="true"></span>
+<h3>Bring your coding agent into Studio</h3>
+<p>Connect a CLI you already use. It works on this project's files, and you approve every change before it happens.</p></div>
+<div class="agent-setup-head"><h4>Agents on this machine</h4><span id="agent-status" class="agent-status" role="status">Not checked</span>
+<button id="agent-refresh" type="button" class="icon-button" data-icon="refresh" data-tip="Check again" aria-label="Refresh agents"></button></div>
+<ul id="agent-list" class="agent-cards" aria-label="Local agents"></ul>
+<details class="agent-about"><summary>How this works</summary><ul>
+<li>Studio starts the CLI inside this project and uses its existing sign-in and model.</li>
+<li>Project content may be sent to that model. Its tools can change files; this is not a sandbox.</li>
+<li>Each tool request waits for your approval unless you turn on Auto-approve for the conversation. Nothing is committed, pushed or published.</li>
+<li>Stopping or disconnecting does not undo changes already written. Review them in Changes.</li></ul></details></div>
 <div id="agent-conversation" class="agent-conversation" hidden>
-<div class="agent-session-bar"><strong id="agent-connection" role="status" aria-live="polite">Disconnected</strong><button id="agent-disconnect" type="button" class="small">Disconnect</button></div>
 <div id="agent-log" class="agent-log" role="log" aria-label="Agent conversation" aria-live="polite"></div>
+<div id="agent-suggestions" class="agent-suggestions" hidden><p class="agent-suggestions-title">Try asking</p><div class="agent-suggestion-list"></div></div>
+<div id="agent-ended" class="agent-ended" hidden><p>This conversation has ended.</p>
+<div class="tools"><button id="agent-reconnect" type="button" class="primary small">Start new conversation</button>
+<button id="agent-choose" type="button" class="quiet small">Choose another agent</button></div></div>
 <div id="agent-permissions" class="agent-permissions" aria-label="Agent tool approvals"></div>
-<form id="agent-form" class="agent-form"><label for="agent-prompt">Message your agent</label>
-<textarea id="agent-prompt" name="prompt" rows="4" maxlength="16000" autocomplete="off" required placeholder="For example, create a block and add content…"></textarea>
-<div class="agent-compose-actions"><span class="hint">Follow-ups stay in this conversation.</span><button id="agent-send" type="submit" class="primary" disabled>Send</button></div></form>
-<p class="hint">Finished turns refresh the page from disk only when you have no unsaved edits. Disconnect stops the agent; files already changed are not rolled back.</p>
-</div></section>
+<form id="agent-form" class="agent-composer">
+<div id="agent-context" class="agent-context" aria-label="Context sent with your message">
+<span class="agent-chip" data-chip="page"><span data-icon="pages" aria-hidden="true"></span><code id="agent-page">No page open</code></span>
+<button id="agent-selection" type="button" class="agent-chip" data-chip="selection" aria-pressed="true" hidden></button></div>
+<label for="agent-prompt" class="sr-only">Message your agent</label>
+<textarea id="agent-prompt" name="prompt" rows="1" maxlength="16000" autocomplete="off" required placeholder="Ask to edit this page, build a block…"></textarea>
+<div class="agent-compose-actions"><label class="agent-auto" data-tip="Approve every tool request in this conversation without asking, including commands"><input id="agent-auto" type="checkbox" role="switch"><span class="agent-switch" aria-hidden="true"></span>Auto-approve</label>
+<span class="hint">Enter to send · Shift+Enter for a new line</span>
+<button id="agent-stop" type="button" class="agent-stop" data-icon="stop" hidden>Stop</button>
+<button id="agent-send" type="submit" class="primary agent-send" data-icon="send" aria-label="Send" disabled></button></div></form></div></section>
 <div role="separator" tabindex="0" class="resize-handle" data-resize="sidebar" aria-orientation="vertical" aria-label="Resize sidebar" title="Drag or use arrow keys to resize. Double-click to reset."></div></aside>
 <section class="pane" aria-label="Authoring document">
 <div class="pane-heading"><h1>Document</h1><code id="document-path">No page open</code></div>
@@ -405,9 +440,24 @@ export default class ContentStudio {
       if (req.body?.page) {
         const file = await this.resolvePage(req.body.page);
         context += ` The current Studio page is ${req.body.page}, authored in ${path.relative(this.project.directory, file)}. Preserve authored EDS block and section structure.`;
+        context += describeSelection(req.body.selection);
       }
       res.json(this.agent.send(req.body?.text, context));
     }));
+    router.post('/agent/cancel', mutation, json, (req, res, next) => {
+      try {
+        res.json(this.agent.cancel());
+      } catch (error) {
+        next(error);
+      }
+    });
+    router.post('/agent/auto', mutation, json, (req, res, next) => {
+      try {
+        res.json(this.agent.setAutoApprove(req.body?.enabled));
+      } catch (error) {
+        next(error);
+      }
+    });
     router.post('/agent/permission', mutation, json, (req, res, next) => {
       try {
         res.json(this.agent.approve(req.body?.id, req.body?.optionId));

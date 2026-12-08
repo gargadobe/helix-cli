@@ -6,12 +6,11 @@
   <button id="undo" disabled>Undo</button><button id="redo" disabled>Redo</button><span id="state"></span>
   <span id="project-name"></span><code id="document-path"></code><span id="preview-state"></span>
   <div id="workspace-notice" role="alert" hidden><span id="notice-message"></span><button id="dismiss-notice">Dismiss</button></div>
-  <button id="open-ai" aria-controls="panel-ai" aria-expanded="false">Open AI workspace</button>
   <nav role="tablist">
     <button role="tab" id="tab-pages" aria-controls="panel-pages">Pages</button>
     <button role="tab" id="tab-outline" aria-controls="panel-outline">Outline</button>
     <button role="tab" id="tab-blocks" aria-controls="panel-blocks">Blocks</button>
-    <button role="tab" id="tab-ai" aria-controls="panel-ai">AI workspace</button>
+    <button role="tab" id="tab-ai" aria-controls="panel-ai">Ask AI</button>
   </nav>
   <section id="panel-pages">
     <button id="new-page-toggle">New page</button><button id="page-refresh">Refresh pages</button>
@@ -30,12 +29,19 @@
     <div id="block-filter"><button data-filter="all">All</button><button data-filter="project">Project</button><button data-filter="blocks-ui">Blocks UI</button></div>
     <p id="insert-target"><span></span></p><p id="block-feedback"></p><ul id="block-list"></ul>
   </section>
-  <section id="panel-ai" hidden><h2 id="ai-heading" tabindex="-1">AI workspace</h2>
-    <span id="agent-page"></span><span id="agent-status"></span>
-    <div id="agent-workspace"><ul id="agent-list"></ul><button id="agent-refresh">Refresh agents</button></div>
-    <div id="agent-conversation" hidden><span id="agent-connection"></span><button id="agent-disconnect">Disconnect</button>
-      <div id="agent-log"></div><div id="agent-permissions"></div>
-      <form id="agent-form"><textarea id="agent-prompt"></textarea><button id="agent-send">Send</button></form>
+  <section role="tabpanel" id="panel-ai" hidden>
+    <h2 id="ai-heading" tabindex="-1">AI assistant</h2><span id="agent-connection"></span>
+    <button id="agent-disconnect" hidden>Disconnect agent</button><button id="ai-close">Close</button>
+    <div id="agent-workspace"><span id="agent-status"></span><button id="agent-refresh">Refresh agents</button><ul id="agent-list"></ul></div>
+    <div id="agent-conversation" hidden>
+      <div id="agent-log"></div>
+      <div id="agent-suggestions" hidden><div class="agent-suggestion-list"></div></div>
+      <div id="agent-ended" hidden><button id="agent-reconnect">Start new conversation</button><button id="agent-choose">Choose another agent</button></div>
+      <div id="agent-permissions"></div>
+      <form id="agent-form">
+        <div id="agent-context"><span data-chip="page"><code id="agent-page"></code></span><button type="button" id="agent-selection" hidden></button></div>
+        <label><input id="agent-auto" type="checkbox"> Auto-approve</label><textarea id="agent-prompt"></textarea><button type="button" id="agent-stop" hidden>Stop</button><button id="agent-send">Send</button>
+      </form>
     </div>
   </section>
   <div id="format-bar"><button data-command="bold">Bold</button><button data-command="createLink">Add link</button><button data-command="removeFormat">Clear formatting</button><select id="format-block"><option value="">Text style</option><option value="h2">Heading 2</option></select></div>
@@ -48,8 +54,10 @@
     };
     window.deleted = false;
     window.agents = [{ id: 'copilot', name: 'GitHub Copilot', command: 'copilot', installed: true, connectable: true },
-      { id: 'claude', name: 'Claude Code', command: 'claude', installed: false }];
-    window.agentState = { state: 'disconnected', agent: null, turn: 0, sequence: 0, events: [], permissions: [] };
+      { id: 'gemini', name: 'Gemini CLI', command: 'gemini', installed: false, connectable: true }];
+    window.agentState = window.parent.presetAgentState
+      ? structuredClone(window.parent.presetAgentState)
+      : { state: 'disconnected', agent: null, turn: 0, sequence: 0, events: [], permissions: [] };
     window.blocks = [{
       name: 'hero', title: 'Hero', description: 'Opening content', inProject: true,
       inCollection: false, system: false, usage: [],
@@ -84,6 +92,15 @@
             { sequence: 2, type: 'assistant', text: '<img src=x onerror=bad()> Changed the page.' });
         } else if (request.pathname.endsWith('/disconnect')) {
           window.agentState.state = 'disconnected';
+        } else if (request.pathname.endsWith('/auto')) {
+          window.agentAuto = proposed.enabled;
+          window.agentState.autoApprove = proposed.enabled;
+          if (proposed.enabled) {
+            window.agentState.permissions = [];
+          }
+        } else if (request.pathname.endsWith('/cancel')) {
+          window.agentCancelled = true;
+          window.agentState.cancelling = true;
         } else if (request.pathname.endsWith('/permission')) {
           window.agentApproval = proposed;
           window.agentState.permissions = [];

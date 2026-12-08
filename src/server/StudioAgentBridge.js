@@ -11,11 +11,18 @@
  */
 import { spawn } from 'child_process';
 import crypto from 'crypto';
+import path from 'path';
 import { ACP_COMMANDS } from './StudioAgents.js';
+
+const FILE_KINDS = ['edit', 'delete', 'move'];
+const TOOL_STATUSES = ['pending', 'in_progress', 'completed', 'failed', 'cancelled'];
+const PLAN_STATUSES = ['pending', 'in_progress', 'completed'];
 
 function fail(status, message) {
   throw Object.assign(new Error(message), { status });
 }
+
+const clip = (value, length) => (typeof value === 'string' ? value.slice(0, length) : '');
 
 /**
  * One project-scoped ACP conversation. Only fixed, native CLI launch commands are accepted.
@@ -34,14 +41,100 @@ export default class StudioAgentBridge {
     this.state = 'disconnected';
     this.turn = 0;
     this.idleTimer = null;
+    this.activity = null;
+    this.cancelling = false;
+    this.autoApprove = false;
+    this.autoApproved = new Set();
+    this.keyed = new Map();
+    this.turnTools = new Map();
   }
 
-  event(type, text) {
+  event(type, text, fields = {}) {
     this.sequence += 1;
-    this.events.push({ sequence: this.sequence, type, text: String(text).slice(0, 32000) });
+    const event = {
+      ...fields, sequence: this.sequence, type, text: String(text).slice(0, 32000),
+    };
+    this.events.push(event);
     if (this.events.length > 1000) {
-      this.events.shift();
+      const [removed] = this.events.splice(0, 1);
+      if (removed.id) {
+        this.keyed.delete(removed.id);
+      }
     }
+    return event;
+  }
+
+  /**
+   * Updates one keyed event in place. It moves to a new sequence so incremental polls see it.
+   */
+  upsert(id, type, fields) {
+    const existing = this.keyed.get(id);
+    if (existing) {
+      this.sequence += 1;
+      Object.assign(existing, fields, { sequence: this.sequence });
+      return existing;
+    }
+    const event = this.event(type, fields.text || '', { ...fields, id });
+    this.keyed.set(id, event);
+    return event;
+  }
+
+  relative(file) {
+    if (typeof file !== 'string' || !file) {
+      return null;
+    }
+    const resolved = path.resolve(this.directory, file);
+    const relative = path.relative(this.directory, resolved);
+    return relative && !relative.startsWith('..') && !path.isAbsolute(relative)
+      ? relative.split(path.sep).join('/') : clip(file, 500);
+  }
+
+  tool(update) {
+    const id = clip(update.toolCallId, 200);
+    if (!id) {
+      return;
+    }
+    const key = `tool:${id}`;
+    const previous = this.keyed.get(key) || {};
+    const files = new Set(previous.files || []);
+    for (const location of Array.isArray(update.locations) ? update.locations : []) {
+      const file = this.relative(location?.path);
+      if (file) {
+        files.add(file);
+      }
+    }
+    for (const content of Array.isArray(update.content) ? update.content : []) {
+      const file = content?.type === 'diff' ? this.relative(content.path) : null;
+      if (file) {
+        files.add(file);
+      }
+    }
+    const fields = {
+      title: clip(update.title, 500) || previous.title || 'Tool',
+      kind: clip(update.kind, 40) || previous.kind || 'other',
+      status: TOOL_STATUSES.includes(update.status) ? update.status : previous.status || 'pending',
+      files: [...files].slice(0, 50),
+    };
+    fields.text = fields.title;
+    if (this.autoApproved.has(id)) {
+      fields.autoApproved = true;
+    }
+    this.upsert(key, 'tool', fields);
+    this.turnTools.set(key, fields);
+    this.activity = fields.status === 'completed' || fields.status === 'failed' ? null : 'tool';
+  }
+
+  plan(entries) {
+    if (!Array.isArray(entries)) {
+      return;
+    }
+    this.upsert(`plan:${this.turn}`, 'plan', {
+      text: 'Plan',
+      entries: entries.slice(0, 50).map((entry) => ({
+        content: clip(entry?.content, 1000),
+        status: PLAN_STATUSES.includes(entry?.status) ? entry.status : 'pending',
+      })),
+    });
   }
 
   snapshot(after = 0) {
@@ -50,6 +143,9 @@ export default class StudioAgentBridge {
       agent: this.agent || null,
       turn: this.turn,
       sequence: this.sequence,
+      activity: this.state === 'working' ? this.activity : null,
+      cancelling: this.cancelling,
+      autoApprove: this.autoApprove,
       events: this.events.filter((event) => event.sequence > after),
       permissions: [...this.permissions.values()]
         .map(({ id, tool, options }) => ({ id, tool, options })),
@@ -100,8 +196,14 @@ export default class StudioAgentBridge {
       const update = message.params?.update;
       if (update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') {
         this.event('assistant', update.content.text);
+        this.activity = 'writing';
+      } else if (update?.sessionUpdate === 'agent_thought_chunk') {
+        // Reasoning stays private; Studio only shows that the agent is thinking.
+        this.activity = 'thinking';
       } else if (['tool_call', 'tool_call_update'].includes(update?.sessionUpdate)) {
-        this.event('tool', `${update.title || 'Tool'}${update.status ? ` · ${update.status}` : ''}`);
+        this.tool(update);
+      } else if (update?.sessionUpdate === 'plan') {
+        this.plan(update.entries);
       }
     } else if (message.method === 'session/request_permission' && message.id !== undefined) {
       const params = message.params || {};
@@ -113,6 +215,9 @@ export default class StudioAgentBridge {
         // Never offer persistent changes to a customer's CLI permission configuration.
         options: (params.options || []).filter((option) => ['allow_once', 'reject_once'].includes(option.kind)),
       });
+      if (this.autoApprove) {
+        this.approvePending();
+      }
     } else if (message.id !== undefined && message.method) {
       this.write({ id: message.id, error: { code: -32601, message: 'Client capability not supported.' } });
     }
@@ -128,8 +233,14 @@ export default class StudioAgentBridge {
     const [command, ...args] = ACP_COMMANDS[agent];
     this.agent = agent;
     this.events = [];
+    this.keyed.clear();
+    this.turnTools.clear();
+    this.autoApproved.clear();
     this.permissions.clear();
     this.turn = 0;
+    this.activity = null;
+    this.cancelling = false;
+    this.autoApprove = false;
     this.state = 'connecting';
     const child = this.spawnAgent(command, args, {
       cwd: this.directory,
@@ -224,6 +335,9 @@ export default class StudioAgentBridge {
     }
     clearTimeout(this.idleTimer);
     this.state = 'working';
+    this.activity = 'thinking';
+    this.cancelling = false;
+    this.turnTools.clear();
     const { child } = this;
     this.event('user', text);
     this.rpc('session/prompt', {
@@ -233,16 +347,51 @@ export default class StudioAgentBridge {
       if (this.child !== child) {
         return;
       }
-      this.state = 'ready';
-      this.turn += 1;
-      this.event('status', result.stopReason === 'cancelled' ? 'Turn stopped. Review any partial file changes.' : 'Turn complete. Review the project diff.');
-      this.touch();
+      this.finishTurn(result?.stopReason);
     }).catch((error) => {
       if (this.child === child) {
         this.event('error', error.message);
         this.close();
       }
     });
+    return this.snapshot();
+  }
+
+  finishTurn(stopReason) {
+    const stopped = stopReason === 'cancelled';
+    const files = new Set();
+    for (const [key, tool] of this.turnTools) {
+      if (['pending', 'in_progress'].includes(tool.status)) {
+        this.upsert(key, 'tool', { status: stopped ? 'cancelled' : 'completed' });
+      }
+      if (FILE_KINDS.includes(tool.kind) && this.keyed.get(key)?.status === 'completed') {
+        tool.files.forEach((file) => files.add(file));
+      }
+    }
+    this.turnTools.clear();
+    this.state = 'ready';
+    this.activity = null;
+    this.cancelling = false;
+    this.turn += 1;
+    this.event('turn', stopped ? 'Stopped. Review any partial file changes.' : 'Turn complete. Review the project diff.', {
+      stopReason: clip(stopReason, 40) || 'end_turn',
+      files: [...files].slice(0, 50),
+    });
+    this.touch();
+  }
+
+  cancel() {
+    if (this.state !== 'working') {
+      fail(409, 'The agent is not working on a message.');
+    }
+    if (!this.cancelling) {
+      this.cancelling = true;
+      this.write({ method: 'session/cancel', params: { sessionId: this.sessionId } });
+      for (const permission of this.permissions.values()) {
+        this.write({ id: permission.requestId, result: { outcome: { outcome: 'cancelled' } } });
+      }
+      this.permissions.clear();
+    }
     return this.snapshot();
   }
 
@@ -262,6 +411,40 @@ export default class StudioAgentBridge {
     return this.snapshot();
   }
 
+  /**
+   * Answers permission requests for the rest of this conversation with each request's own
+   * one-time allow option. It never selects persistent options, so CLI settings are unchanged.
+   */
+  setAutoApprove(enabled) {
+    if (typeof enabled !== 'boolean') {
+      fail(400, 'Choose whether to approve tool requests automatically.');
+    }
+    if (this.state === 'disconnected') {
+      fail(409, 'Connect an agent before changing its approvals.');
+    }
+    this.autoApprove = enabled;
+    if (enabled) {
+      this.approvePending();
+    }
+    return this.snapshot();
+  }
+
+  approvePending() {
+    for (const permission of [...this.permissions.values()]) {
+      const allow = permission.options.find((option) => option.kind === 'allow_once');
+      if (allow) {
+        this.approve(permission.id, allow.optionId);
+        const toolCallId = clip(permission.tool.toolCallId, 200);
+        if (toolCallId) {
+          this.autoApproved.add(toolCallId);
+          if (this.keyed.has(`tool:${toolCallId}`)) {
+            this.upsert(`tool:${toolCallId}`, 'tool', { autoApproved: true });
+          }
+        }
+      }
+    }
+  }
+
   close() {
     clearTimeout(this.idleTimer);
     if (this.state === 'working') {
@@ -274,6 +457,9 @@ export default class StudioAgentBridge {
     const { child } = this;
     this.child = null;
     this.state = 'disconnected';
+    this.activity = null;
+    this.cancelling = false;
+    this.autoApprove = false;
     for (const pending of this.pending.values()) {
       pending.reject(new Error('The local agent disconnected.'));
     }

@@ -602,20 +602,38 @@ function clear() {
   emit('page', null);
 }
 
+const AGENT_KEY = 'aem-studio-ai-open';
+let lastTab = 'outline';
+
 function showTab(name) {
+  const previous = document.querySelector('[role="tab"][id^="tab-"][aria-selected="true"]')?.id.slice(4);
   for (const tab of document.querySelectorAll('[role="tab"][id^="tab-"]')) {
     const active = tab.id === `tab-${name}`;
     tab.setAttribute('aria-selected', String(active));
     tab.tabIndex = active ? 0 : -1;
     $(`#${tab.getAttribute('aria-controls')}`).hidden = !active;
   }
-  $('#open-ai')?.setAttribute('aria-expanded', String(name === 'ai'));
+  if (name !== 'ai') {
+    lastTab = name;
+  }
+  try {
+    window.localStorage.setItem(AGENT_KEY, String(name === 'ai'));
+  } catch {
+    // Private browsing may disable persistent storage.
+  }
   emit('tab', name);
-  if (name === 'ai') {
+  if (name === 'ai' && previous !== 'ai') {
     emit('agent-open');
     document.dispatchEvent(new CustomEvent('aem-studio:agent-open', {
       detail: { path: pagePath || null, revision: revision || null, dirty },
     }));
+  }
+}
+
+function closeAgent() {
+  if (!$('#panel-ai')?.hidden) {
+    showTab(lastTab);
+    $(`#tab-${lastTab}`)?.focus();
   }
 }
 
@@ -627,10 +645,7 @@ function initChrome() {
     $('#workspace-notice').hidden = true;
   });
   $('#refresh-preview')?.addEventListener('click', refreshPreview);
-  $('#open-ai')?.addEventListener('click', () => {
-    showTab('ai');
-    $('#ai-heading')?.focus();
-  });
+  $('#ai-close')?.addEventListener('click', closeAgent);
   const tabs = [...document.querySelectorAll('[role="tab"][id^="tab-"]')];
   tabs.forEach((tab, index) => {
     tab.addEventListener('click', () => showTab(tab.id.slice(4)));
@@ -759,6 +774,7 @@ const studio = {
   transaction,
   targetSection,
   showTab,
+  closeAgent,
   refreshPreview,
   clear,
   confirmDiscard,
@@ -788,8 +804,17 @@ try {
     $('#project-name').textContent = session.project.name;
     $('#project-name').title = session.project.name;
   }
+  let reopen = false;
+  try {
+    reopen = window.localStorage.getItem(AGENT_KEY) === 'true';
+  } catch {
+    // Storage is optional.
+  }
   if (!(await load(new URL(window.location).searchParams.get('path') || '/'))) {
     showTab('pages');
+  }
+  if (reopen) {
+    showTab('ai');
   }
 } catch (error) {
   message(error.message, true);

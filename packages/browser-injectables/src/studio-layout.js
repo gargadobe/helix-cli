@@ -13,6 +13,9 @@
 const KEY = 'aem-studio-layout';
 const MIN_PANE = 220;
 const MIN_SIDEBAR = 200;
+const MIN_AI = 320;
+const DEFAULT_SIDEBAR = 300;
+const DEFAULT_AI = 420;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
 // eslint-disable-next-line import/prefer-default-export
@@ -23,7 +26,8 @@ export function initLayout(workspace = document.querySelector('.workspace')) {
   const handles = [...workspace.querySelectorAll('[data-resize]')];
   const controller = new AbortController();
   const { signal } = controller;
-  let sidebar = 300;
+  let sidebar = DEFAULT_SIDEBAR;
+  let ai = DEFAULT_AI;
   let ratio = 0.5;
   let active;
   try {
@@ -32,12 +36,21 @@ export function initLayout(workspace = document.querySelector('.workspace')) {
       sidebar = saved.sidebar;
       ratio = saved.ratio;
     }
+    if (Number.isFinite(saved?.ai)) {
+      ai = saved.ai;
+    }
   } catch {
     // Resizing still works when storage is unavailable.
   }
+  // The AI assistant replaces the sidebar panel and keeps its own, wider width.
+  const assistant = () => {
+    const panel = workspace.querySelector('#panel-ai');
+    return Boolean(panel && !panel.hidden);
+  };
+  const minSide = () => (assistant() ? MIN_AI : MIN_SIDEBAR);
   const dimensions = () => {
     const width = workspace.clientWidth - workspace.querySelector('.rail').offsetWidth;
-    const side = clamp(sidebar, MIN_SIDEBAR, width - MIN_PANE * 2);
+    const side = clamp(assistant() ? ai : sidebar, minSide(), width - MIN_PANE * 2);
     const remaining = width - side;
     const editor = clamp(remaining * ratio, MIN_PANE, remaining - MIN_PANE);
     return {
@@ -55,7 +68,7 @@ export function initLayout(workspace = document.querySelector('.workspace')) {
     workspace.style.setProperty('--studio-editor', `${editor}px`);
     handles.forEach((handle) => {
       const isSidebar = handle.dataset.resize === 'sidebar';
-      handle.setAttribute('aria-valuemin', isSidebar ? MIN_SIDEBAR : MIN_PANE);
+      handle.setAttribute('aria-valuemin', isSidebar ? minSide() : MIN_PANE);
       handle.setAttribute('aria-valuemax', Math.round(isSidebar
         ? width - MIN_PANE * 2 : remaining - MIN_PANE));
       handle.setAttribute('aria-valuenow', Math.round(isSidebar ? side : editor));
@@ -64,7 +77,7 @@ export function initLayout(workspace = document.querySelector('.workspace')) {
   };
   const persist = () => {
     try {
-      window.localStorage.setItem(KEY, JSON.stringify({ sidebar, ratio }));
+      window.localStorage.setItem(KEY, JSON.stringify({ sidebar, ai, ratio }));
     } catch {
       // Private browsing may disable persistent storage.
     }
@@ -72,7 +85,12 @@ export function initLayout(workspace = document.querySelector('.workspace')) {
   const resize = (handle, value) => {
     const { width, remaining } = dimensions();
     if (handle.dataset.resize === 'sidebar') {
-      sidebar = clamp(value, MIN_SIDEBAR, width - MIN_PANE * 2);
+      const side = clamp(value, minSide(), width - MIN_PANE * 2);
+      if (assistant()) {
+        ai = side;
+      } else {
+        sidebar = side;
+      }
     } else {
       ratio = clamp(value, MIN_PANE, remaining - MIN_PANE) / remaining;
     }
@@ -108,7 +126,11 @@ export function initLayout(workspace = document.querySelector('.workspace')) {
     handle.addEventListener('pointercancel', finish, { signal });
     handle.addEventListener('lostpointercapture', finish, { signal });
     handle.addEventListener('dblclick', () => {
-      sidebar = 300;
+      if (assistant()) {
+        ai = DEFAULT_AI;
+      } else {
+        sidebar = DEFAULT_SIDEBAR;
+      }
       ratio = 0.5;
       render();
       persist();
@@ -130,10 +152,16 @@ export function initLayout(workspace = document.querySelector('.workspace')) {
   });
   const observer = new window.ResizeObserver(render);
   observer.observe(workspace);
+  const panels = new window.MutationObserver(render);
+  const panel = workspace.querySelector('#panel-ai');
+  if (panel) {
+    panels.observe(panel, { attributes: true, attributeFilter: ['hidden'] });
+  }
   render();
   return () => {
     finish();
     controller.abort();
     observer.disconnect();
+    panels.disconnect();
   };
 }

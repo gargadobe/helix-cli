@@ -69,6 +69,9 @@ describe('Local content Studio browser', () => {
   }
 
   beforeEach(async () => {
+    window.localStorage.removeItem('aem-studio-ai-open');
+    window.localStorage.removeItem('aem-studio-agent');
+    window.localStorage.removeItem('aem-studio-ai-auto');
     frame = document.createElement('iframe');
     document.body.append(frame);
     const previewUrl = new URL('./studio-preview.html', import.meta.url).pathname;
@@ -755,29 +758,53 @@ describe('Local content Studio browser', () => {
     assert.include(frame.contentWindow.model.html, 'Keyboard save');
   });
 
-  it('opens the same AI workspace from both launchers with current page context', async () => {
+  async function connectAgent() {
+    doc.querySelector('#tab-ai').click();
+    await waitFor(() => doc.querySelector('#agent-list button'));
+    doc.querySelector('#agent-list button').click();
+    await waitFor(() => !doc.querySelector('#agent-send').disabled);
+  }
+
+  function sendPrompt(text) {
+    const prompt = doc.querySelector('#agent-prompt');
+    prompt.value = text;
+    prompt.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  }
+
+  it('opens the AI assistant in place of the sidebar from the rail with current page context', async () => {
     let context;
+    let opened = 0;
     doc.addEventListener('aem-studio:agent-open', (event) => {
       context = event.detail;
+      opened += 1;
     });
-    doc.querySelector('#open-ai').click();
+    doc.querySelector('#tab-blocks').click();
+    doc.querySelector('#tab-ai').click();
     assert.isFalse(doc.querySelector('#panel-ai').hidden);
+    assert.isTrue(doc.querySelector('#panel-blocks').hidden);
     assert.equal(doc.querySelector('#tab-ai').getAttribute('aria-selected'), 'true');
-    assert.equal(doc.activeElement.id, 'ai-heading');
     assert.equal(context.path, doc.querySelector('#page-path').value);
     assert.equal(context.revision, 'original');
     assert.isFalse(context.dirty);
-    assert.equal(doc.querySelector('#agent-page').textContent, context.path);
-    doc.querySelector('#tab-pages').click();
-    assert.equal(doc.querySelector('#open-ai').getAttribute('aria-expanded'), 'false');
-    edit('Agent context keeps unsaved work');
     doc.querySelector('#tab-ai').click();
-    assert.equal(doc.querySelector('#open-ai').getAttribute('aria-expanded'), 'true');
-    assert.isTrue(context.dirty);
-    assert.equal(editor.querySelector('p').textContent, 'Agent context keeps unsaved work');
+    assert.equal(opened, 1);
+    assert.equal(doc.querySelector('#agent-page').textContent, context.path);
     await waitFor(() => doc.querySelector('#agent-status').textContent === '1 local agent found');
     assert.include(doc.querySelector('#agent-list').textContent, 'GitHub Copilot');
+    assert.include(doc.querySelector('#agent-list').textContent, 'Install gemini');
+    assert.lengthOf(doc.querySelectorAll('#agent-list button'), 1);
     assert.notInclude(doc.querySelector('#agent-list').textContent, 'Claude Code');
+    doc.querySelector('#ai-heading').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.isTrue(doc.querySelector('#panel-ai').hidden);
+    assert.isFalse(doc.querySelector('#panel-blocks').hidden);
+    assert.equal(doc.activeElement.id, 'tab-blocks');
+    edit('Agent context keeps unsaved work');
+    doc.querySelector('#tab-ai').click();
+    assert.isTrue(context.dirty);
+    assert.equal(editor.querySelector('p').textContent, 'Agent context keeps unsaved work');
+    doc.querySelector('#ai-close').click();
+    assert.isTrue(doc.querySelector('#panel-ai').hidden);
+    assert.equal(doc.querySelector('#tab-blocks').getAttribute('aria-selected'), 'true');
   });
 
   it('handles agent discovery failures and refreshes the actual local inventory', async () => {
@@ -794,35 +821,100 @@ describe('Local content Studio browser', () => {
   });
 
   it('sends a real conversation request and refreshes the authored page for follow-ups', async () => {
-    doc.querySelector('#tab-ai').click();
-    await waitFor(() => doc.querySelector('#agent-list button'));
-    doc.querySelector('#agent-list button').click();
-    await waitFor(() => !doc.querySelector('#agent-send').disabled);
-    doc.querySelector('#agent-prompt').value = 'Change the heading';
-    doc.querySelector('#agent-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await connectAgent();
+    assert.include(doc.querySelector('#agent-connection').textContent, 'GitHub Copilot · Ready');
+    assert.isTrue(doc.querySelector('#agent-workspace').hidden);
+    assert.isFalse(doc.querySelector('#agent-suggestions').hidden);
+    assert.equal(frame.contentWindow.localStorage.getItem('aem-studio-agent'), 'copilot');
+    sendPrompt('Change the heading');
     await waitFor(() => frame.contentWindow.sentPrompt);
     assert.equal(frame.contentWindow.sentPrompt.text, 'Change the heading');
     assert.equal(frame.contentWindow.sentPrompt.page, doc.querySelector('#page-path').value);
     await waitFor(() => doc.querySelector('#agent-log').textContent.includes('Changed the page'));
     assert.isNull(doc.querySelector('#agent-log img'));
+    assert.isTrue(doc.querySelector('#agent-suggestions').hidden);
+    assert.isFalse(doc.querySelector('#agent-stop').hidden);
+    assert.isTrue(doc.querySelector('#agent-send').hidden);
+    assert.equal(doc.querySelector('#agent-prompt').value, '');
+    frame.contentWindow.agentState.events.push({
+      sequence: 3, type: 'assistant', text: '\n\n**Done.** See `content/index.html`:\n- heading\n- [docs](javascript:alert(1))',
+    }, {
+      sequence: 4, id: 'tool:1', type: 'tool', title: 'Edit page', kind: 'edit', status: 'in_progress', files: ['content/index.html'],
+    });
+    await waitFor(() => doc.querySelector('#agent-log .tool'));
+    const reply = doc.querySelector('#agent-log .msg-agent .msg-body');
+    assert.equal(reply.querySelector('strong').textContent, 'Done.');
+    assert.equal(reply.querySelector('code').textContent, 'content/index.html');
+    assert.equal(reply.querySelector('li').textContent, 'heading');
+    assert.isNull(reply.querySelector('a'));
+    assert.equal(doc.querySelector('#agent-log .tool').dataset.status, 'in_progress');
+    frame.contentWindow.agentState.events.push({
+      sequence: 5, id: 'tool:1', type: 'tool', title: 'Edit page', kind: 'edit', status: 'completed', files: ['content/index.html'],
+    }, {
+      sequence: 6, type: 'turn', text: 'Turn complete.', stopReason: 'end_turn', files: ['content/index.html'],
+    });
     frame.contentWindow.model = { html: '<main><div><h1>Agent updated page</h1></div></main>', revision: 'agent-edit' };
     frame.contentWindow.agentState.state = 'ready';
     frame.contentWindow.agentState.turn = 1;
     await waitFor(() => doc.querySelector('#document').contentDocument.querySelector('h1')?.textContent === 'Agent updated page');
+    assert.lengthOf(doc.querySelectorAll('#agent-log .tool'), 1);
+    assert.equal(doc.querySelector('#agent-log .tool').dataset.status, 'completed');
+    assert.include(doc.querySelector('#agent-log .turn-card').textContent, 'content/index.html');
     assert.isTrue(doc.querySelector('#save').disabled);
     assert.isFalse(doc.querySelector('#agent-send').disabled);
-    doc.querySelector('#agent-prompt').value = 'Make it shorter';
-    doc.querySelector('#agent-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    sendPrompt('Make it shorter');
     await waitFor(() => frame.contentWindow.sentPrompt.text === 'Make it shorter');
     doc.querySelector('#agent-disconnect').click();
-    await waitFor(() => doc.querySelector('#agent-connection').textContent === 'Disconnected');
+    await waitFor(() => doc.querySelector('#agent-connection').textContent === 'Not connected');
+    assert.isFalse(doc.querySelector('#agent-ended').hidden);
+    assert.isTrue(doc.querySelector('#agent-form').hidden);
+    doc.querySelector('#agent-choose').click();
+    await waitFor(() => !doc.querySelector('#agent-workspace').hidden
+      && doc.querySelector('#agent-list').textContent.includes('Last used'));
+    assert.isTrue(doc.querySelector('#agent-conversation').hidden);
+  });
+
+  it('sends the selected block as context unless the author excludes it', async () => {
+    await connectAgent();
+    const chip = doc.querySelector('#agent-selection');
+    assert.isTrue(chip.hidden);
+    doc.querySelector('#outline .select').click();
+    await waitFor(() => !chip.hidden);
+    assert.include(chip.textContent.toLowerCase(), 'section 1');
+    sendPrompt('Tighten this');
+    await waitFor(() => frame.contentWindow.sentPrompt);
+    assert.equal(frame.contentWindow.sentPrompt.selection.section, 1);
+    frame.contentWindow.agentState.state = 'ready';
+    frame.contentWindow.agentState.turn = 1;
+    await waitFor(() => !doc.querySelector('#agent-send').disabled && !doc.querySelector('#agent-send').hidden);
+    doc.querySelector('#outline .select').click();
+    await waitFor(() => !chip.hidden);
+    chip.click();
+    assert.equal(chip.getAttribute('aria-pressed'), 'false');
+    sendPrompt('Ignore the selection');
+    await waitFor(() => frame.contentWindow.sentPrompt.text === 'Ignore the selection');
+    assert.isUndefined(frame.contentWindow.sentPrompt.selection);
+  });
+
+  it('fills or sends quick prompts and stops a running turn', async () => {
+    await connectAgent();
+    const buttons = [...doc.querySelectorAll('#agent-suggestions button')];
+    assert.deepEqual(buttons.map((button) => button.textContent), ['Create a block', "Improve this section's copy", 'Generate alt text', 'Check accessibility', 'Translate page']);
+    buttons[0].click();
+    assert.equal(doc.querySelector('#agent-prompt').value, 'Create a new block for this project called ');
+    assert.isUndefined(frame.contentWindow.sentPrompt);
+    buttons[2].click();
+    await waitFor(() => frame.contentWindow.sentPrompt);
+    assert.include(frame.contentWindow.sentPrompt.text, 'alt text');
+    await waitFor(() => !doc.querySelector('#agent-stop').hidden);
+    doc.querySelector('#agent-stop').click();
+    await waitFor(() => frame.contentWindow.agentCancelled);
+    await waitFor(() => doc.querySelector('#agent-stop').disabled
+      && doc.querySelector('#agent-connection').textContent.includes('Stopping'));
   });
 
   it('requires explicit tool approval and preserves dirty editor text after an agent turn', async () => {
-    doc.querySelector('#tab-ai').click();
-    await waitFor(() => doc.querySelector('#agent-list button'));
-    doc.querySelector('#agent-list button').click();
-    await waitFor(() => !doc.querySelector('#agent-send').disabled);
+    await connectAgent();
     edit('Keep unsaved browser work');
     frame.contentWindow.agentState.permissions = [{
       id: 'approval-1',
@@ -831,41 +923,91 @@ describe('Local content Studio browser', () => {
         title: 'Update page content',
         rawInput: { path: 'content/index.html', diff: '-<h2>Old</h2>\n+<h2>Launch locally</h2>' },
       },
-      options: [{ optionId: 'once', name: 'Allow', kind: 'allow_once' }],
+      options: [{ optionId: 'once', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }],
     }];
     await waitFor(() => doc.querySelector('#agent-permissions button'));
     assert.include(doc.querySelector('#agent-connection').textContent, 'Awaiting your approval');
     assert.isTrue(doc.querySelector('#agent-send').disabled);
     assert.equal(doc.querySelector('#agent-permissions code').textContent, 'content/index.html');
-    assert.equal(doc.querySelector('[aria-label="Proposed file changes"]').textContent, '-<h2>Old</h2>\n+<h2>Launch locally</h2>');
+    const diff = doc.querySelector('[aria-label="Proposed file changes"]');
+    assert.deepEqual([...diff.children].map((line) => line.dataset.kind), ['removed', 'added']);
+    assert.equal(diff.textContent, '-<h2>Old</h2>+<h2>Launch locally</h2>');
     assert.isNull(doc.querySelector('#agent-permissions h2'));
     assert.include(doc.querySelector('#agent-permissions details').textContent, '"kind": "edit"');
     assert.isFalse(doc.querySelector('#agent-permissions details').open);
     assert.isUndefined(frame.contentWindow.agentApproval);
-    doc.querySelector('#agent-permissions button').click();
+    doc.querySelector('#agent-permissions [data-approval="allow"]').dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true,
+    }));
     await waitFor(() => frame.contentWindow.agentApproval);
     assert.equal(frame.contentWindow.agentApproval.optionId, 'once');
     frame.contentWindow.agentState.permissions = [{
       id: 'approval-2',
-      tool: { kind: 'execute', rawInput: { command: 'node --version', diff: 'Not an edit request' } },
+      tool: {
+        kind: 'edit',
+        title: 'Write block',
+        content: [{
+          type: 'diff', path: 'blocks/hero/hero.css', oldText: 'a\nb', newText: 'a\nc',
+        }],
+      },
       options: [{ optionId: 'reject', kind: 'reject_once' }],
     }];
-    await waitFor(() => doc.querySelector('[aria-label="Tool request details"]'));
-    assert.include(doc.querySelector('[aria-label="Tool request details"]').textContent, '"command": "node --version"');
-    assert.isTrue(doc.querySelector('#agent-permissions details').hidden);
-    doc.querySelector('#agent-permissions button').click();
+    await waitFor(() => doc.querySelector('#agent-permissions code')?.textContent === 'blocks/hero/hero.css');
+    assert.deepEqual([...doc.querySelectorAll('.diff-line')].map((line) => `${line.dataset.kind}:${line.textContent}`), ['same:a', 'removed:b', 'added:c']);
+    assert.isNull(doc.querySelector('[data-approval="allow"]'));
+    doc.querySelector('[data-approval="deny"]').click();
     await waitFor(() => frame.contentWindow.agentApproval.optionId === 'reject');
+    frame.contentWindow.agentState.permissions = [{
+      id: 'approval-3',
+      tool: { kind: 'execute', rawInput: { command: 'node --version' } },
+      options: [{ optionId: 'run', kind: 'allow_once' }],
+    }];
+    await waitFor(() => doc.querySelector('[aria-label="Command to run"]'));
+    assert.equal(doc.querySelector('[aria-label="Command to run"]').textContent, '$ node --version');
+    doc.querySelector('[data-approval="deny"]').click();
+    await waitFor(() => frame.contentWindow.agentApproval.optionId === null);
     frame.contentWindow.agentState.turn = 1;
     await waitFor(() => doc.querySelector('#status').textContent.includes('unsaved edits are preserved'));
     assert.equal(editor.querySelector('p').textContent, 'Keep unsaved browser work');
     doc.querySelector('#agent-disconnect').click();
   });
 
+  it('turns on auto-approve from an approval card or the switch and remembers it', async () => {
+    await connectAgent();
+    const auto = doc.querySelector('#agent-auto');
+    assert.isFalse(auto.checked);
+    assert.isFalse(auto.disabled);
+    frame.contentWindow.agentState.permissions = [{
+      id: 'approval-1',
+      tool: { kind: 'execute', rawInput: { command: 'npm run lint' } },
+      options: [{ optionId: 'once', kind: 'allow_once' }, { optionId: 'no', kind: 'reject_once' }],
+    }];
+    await waitFor(() => doc.querySelector('[data-approval="all"]'));
+    doc.querySelector('[data-approval="all"]').click();
+    await waitFor(() => frame.contentWindow.agentAuto === true);
+    await waitFor(() => !doc.querySelector('#agent-permissions button'));
+    assert.isTrue(auto.checked);
+    assert.include(doc.querySelector('#agent-connection').textContent, 'Auto-approve on');
+    assert.equal(frame.contentWindow.localStorage.getItem('aem-studio-ai-auto'), 'true');
+    frame.contentWindow.agentState.events.push({
+      sequence: 1, id: 'tool:x', type: 'tool', title: 'Run lint', kind: 'execute', status: 'completed', files: [], autoApproved: true,
+    });
+    await waitFor(() => doc.querySelector('#agent-log .tool-auto'));
+    auto.checked = false;
+    auto.dispatchEvent(new Event('change'));
+    await waitFor(() => frame.contentWindow.agentAuto === false);
+    assert.equal(frame.contentWindow.localStorage.getItem('aem-studio-ai-auto'), 'false');
+    doc.querySelector('#agent-disconnect').click();
+    await waitFor(() => doc.querySelector('#agent-connection').textContent === 'Not connected');
+    assert.isTrue(auto.disabled);
+    frame.contentWindow.localStorage.setItem('aem-studio-ai-auto', 'true');
+    frame.contentWindow.agentAuto = undefined;
+    doc.querySelector('#agent-reconnect').click();
+    await waitFor(() => frame.contentWindow.agentAuto === true && auto.checked);
+  });
+
   it('discovers agent-created blocks and pages without replacing unsaved browser content', async () => {
-    doc.querySelector('#tab-ai').click();
-    await waitFor(() => doc.querySelector('#agent-list button'));
-    doc.querySelector('#agent-list button').click();
-    await waitFor(() => !doc.querySelector('#agent-send').disabled);
+    await connectAgent();
     edit('Keep my draft while the catalog refreshes');
     frame.contentWindow.blocks.push({
       name: 'workflow-spotlight',
@@ -890,19 +1032,39 @@ describe('Local content Studio browser', () => {
   });
 
   it('does not revive a disconnected conversation when an older poll returns late', async () => {
-    doc.querySelector('#tab-ai').click();
-    await waitFor(() => doc.querySelector('#agent-list button'));
-    doc.querySelector('#agent-list button').click();
-    await waitFor(() => !doc.querySelector('#agent-send').disabled);
+    await connectAgent();
     frame.contentWindow.holdAgentState = true;
     await waitFor(() => frame.contentWindow.releaseAgentState);
     doc.querySelector('#agent-disconnect').click();
-    await waitFor(() => doc.querySelector('#agent-connection').textContent === 'Disconnected');
+    await waitFor(() => doc.querySelector('#agent-connection').textContent === 'Not connected');
     frame.contentWindow.releaseAgentState();
     await new Promise((resolve) => {
       setTimeout(resolve, 30);
     });
-    assert.equal(doc.querySelector('#agent-connection').textContent, 'Disconnected');
+    assert.equal(doc.querySelector('#agent-connection').textContent, 'Not connected');
     assert.isTrue(doc.querySelector('#agent-send').disabled);
+  });
+
+  it('reopens the assistant after reload and restores the running conversation', async () => {
+    frame.contentWindow.localStorage.setItem('aem-studio-ai-open', 'true');
+    window.presetAgentState = {
+      state: 'ready',
+      agent: 'copilot',
+      turn: 2,
+      sequence: 2,
+      events: [{ sequence: 1, type: 'user', text: 'Earlier request' }, { sequence: 2, type: 'assistant', text: 'Earlier reply' }],
+      permissions: [],
+    };
+    frame.contentWindow.location.reload();
+    try {
+      await waitFor(() => frame.contentDocument.querySelector('#agent-log')?.textContent.includes('Earlier reply'));
+    } finally {
+      delete window.presetAgentState;
+    }
+    doc = frame.contentDocument;
+    assert.isFalse(doc.querySelector('#panel-ai').hidden);
+    assert.equal(doc.querySelector('#tab-ai').getAttribute('aria-selected'), 'true');
+    assert.isTrue(doc.querySelector('#agent-suggestions').hidden);
+    assert.include(doc.querySelector('#agent-connection').textContent, 'Ready');
   });
 });

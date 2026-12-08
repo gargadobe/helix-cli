@@ -163,4 +163,131 @@ describe('Studio native agent conversation', () => {
     assert.equal(bridge.snapshot().state, 'disconnected');
     assert.match(JSON.stringify(bridge.snapshot().events), /Authentication required/);
   });
+
+  it('updates tool calls in place and summarizes files changed in the turn', async () => {
+    await bridge.connect('copilot');
+    const child = children[0];
+    bridge.send('Rename the hero');
+    assert.equal(bridge.snapshot().activity, 'thinking');
+    child.notify({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'hidden' } });
+    child.notify({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'call-1',
+      title: 'Edit hero',
+      kind: 'edit',
+      status: 'pending',
+      locations: [{ path: '/test/project/blocks/hero/hero.css' }],
+    });
+    const { sequence } = bridge.snapshot();
+    child.notify({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'call-1',
+      status: 'completed',
+      content: [{
+        type: 'diff', path: '/test/project/content/index.html', oldText: 'a', newText: 'b',
+      }],
+    });
+    child.notify({
+      sessionUpdate: 'tool_call', toolCallId: 'call-2', title: 'Read file', kind: 'read', status: 'completed', locations: [{ path: '/test/project/README.md' }],
+    });
+    child.notify({
+      sessionUpdate: 'plan',
+      entries: [{ content: 'Edit hero', status: 'completed', priority: 'high' }, { content: 'Verify', status: 'bogus' }],
+    });
+    assert.equal(bridge.snapshot().activity, null);
+    const tools = bridge.snapshot().events.filter((event) => event.type === 'tool');
+    assert.equal(tools.length, 2);
+    assert.deepEqual(tools[0], {
+      id: 'tool:call-1',
+      title: 'Edit hero',
+      kind: 'edit',
+      status: 'completed',
+      files: ['blocks/hero/hero.css', 'content/index.html'],
+      text: 'Edit hero',
+      sequence: tools[0].sequence,
+      type: 'tool',
+    });
+    assert.ok(tools[0].sequence > sequence);
+    assert.deepEqual(bridge.snapshot(sequence).events.map((event) => event.id), ['tool:call-1', 'tool:call-2', 'plan:0']);
+    const plan = bridge.snapshot().events.find((event) => event.type === 'plan');
+    assert.deepEqual(plan.entries, [{ content: 'Edit hero', status: 'completed' }, { content: 'Verify', status: 'pending' }]);
+    child.reply(child.requests.find((request) => request.method === 'session/prompt').id, { stopReason: 'end_turn' });
+    await tick();
+    const turn = bridge.snapshot().events.at(-1);
+    assert.equal(turn.type, 'turn');
+    assert.equal(turn.stopReason, 'end_turn');
+    assert.deepEqual(turn.files, ['blocks/hero/hero.css', 'content/index.html']);
+    assert.doesNotMatch(JSON.stringify(bridge.snapshot()), /hidden/);
+  });
+
+  it('auto-approves with one-time options only for the current conversation', async () => {
+    assert.throws(() => bridge.setAutoApprove(true), { status: 409 });
+    await bridge.connect('copilot');
+    const child = children[0];
+    assert.throws(() => bridge.setAutoApprove('yes'), { status: 400 });
+    const request = (id, options, toolCallId) => child.stdout.write(`${JSON.stringify({
+      jsonrpc: '2.0',
+      id,
+      method: 'session/request_permission',
+      params: { toolCall: { toolCallId, kind: 'edit' }, options },
+    })}\n`);
+    const once = { optionId: 'once', kind: 'allow_once' };
+    const always = { optionId: 'always', kind: 'allow_always' };
+    const reject = { optionId: 'no', kind: 'reject_once' };
+    bridge.send('Edit two files');
+    request('first', [always, once, reject], 'call-1');
+    assert.equal(bridge.snapshot().permissions.length, 1);
+    const snapshot = bridge.setAutoApprove(true);
+    assert.equal(snapshot.autoApprove, true);
+    assert.equal(snapshot.permissions.length, 0);
+    assert.deepEqual(child.requests.find((entry) => entry.id === 'first').result, { outcome: { outcome: 'selected', optionId: 'once' } });
+    child.notify({
+      sessionUpdate: 'tool_call', toolCallId: 'call-1', title: 'Edit', kind: 'edit', status: 'completed',
+    });
+    assert.equal(bridge.snapshot().events.find((event) => event.id === 'tool:call-1').autoApproved, true);
+    request('second', [always, once], 'call-2');
+    assert.deepEqual(child.requests.find((entry) => entry.id === 'second').result, { outcome: { outcome: 'selected', optionId: 'once' } });
+    request('reject-only', [reject], 'call-3');
+    assert.equal(bridge.snapshot().permissions.length, 1);
+    assert.equal(child.requests.some((entry) => entry.id === 'reject-only'), false);
+    assert.equal(child.requests.some((entry) => entry.result?.outcome?.optionId === 'always'), false);
+    bridge.setAutoApprove(false);
+    request('third', [once], 'call-4');
+    assert.equal(child.requests.some((entry) => entry.id === 'third'), false);
+    bridge.setAutoApprove(true);
+    bridge.close();
+    await bridge.connect('opencode');
+    assert.equal(bridge.snapshot().autoApprove, false);
+  });
+
+  it('stops a turn without disconnecting and cancels pending approvals', async () => {
+    await bridge.connect('copilot');
+    const child = children[0];
+    assert.throws(() => bridge.cancel(), { status: 409 });
+    bridge.send('Do a long task');
+    child.notify({
+      sessionUpdate: 'tool_call', toolCallId: 'run', title: 'Run build', kind: 'execute', status: 'in_progress',
+    });
+    child.stdout.write(`${JSON.stringify({
+      jsonrpc: '2.0',
+      id: 'perm',
+      method: 'session/request_permission',
+      params: { toolCall: { kind: 'execute' }, options: [{ optionId: 'once', kind: 'allow_once' }] },
+    })}\n`);
+    assert.equal(bridge.snapshot().permissions.length, 1);
+    const snapshot = bridge.cancel();
+    assert.equal(snapshot.cancelling, true);
+    assert.equal(snapshot.permissions.length, 0);
+    bridge.cancel();
+    assert.equal(child.requests.filter((request) => request.method === 'session/cancel').length, 1);
+    assert.deepEqual(child.requests.find((request) => request.id === 'perm').result, { outcome: { outcome: 'cancelled' } });
+    child.reply(child.requests.find((request) => request.method === 'session/prompt').id, { stopReason: 'cancelled' });
+    await tick();
+    const after = bridge.snapshot();
+    assert.equal(after.state, 'ready');
+    assert.equal(after.cancelling, false);
+    assert.equal(after.events.find((event) => event.id === 'tool:run').status, 'cancelled');
+    assert.equal(after.events.at(-1).stopReason, 'cancelled');
+    assert.equal(child.kill.called, false);
+  });
 });

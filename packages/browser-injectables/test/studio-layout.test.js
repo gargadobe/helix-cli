@@ -85,6 +85,35 @@ describe('Studio resizable workspace', () => {
     assert.equal(workspace.querySelector('[data-resize="sidebar"]').getAttribute('aria-valuenow'), '300');
   });
 
+  it('gives the AI assistant panel its own wider, persisted width', async () => {
+    dispose();
+    const panel = document.createElement('section');
+    panel.id = 'panel-ai';
+    panel.hidden = true;
+    workspace.append(panel);
+    dispose = initLayout(workspace);
+    const side = workspace.querySelector('[data-resize="sidebar"]');
+    const settle = () => new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    panel.hidden = false;
+    await settle();
+    assert.equal(side.getAttribute('aria-valuenow'), '420');
+    press(side, 'Home');
+    assert.equal(side.getAttribute('aria-valuenow'), '320');
+    press(side, 'ArrowRight');
+    panel.hidden = true;
+    await settle();
+    assert.equal(side.getAttribute('aria-valuenow'), '300');
+    assert.equal(workspace.style.getPropertyValue('--studio-sidebar'), '300px');
+    panel.hidden = false;
+    await settle();
+    assert.equal(side.getAttribute('aria-valuenow'), '336');
+    side.dispatchEvent(new Event('dblclick'));
+    assert.equal(side.getAttribute('aria-valuenow'), '420');
+    assert.equal(JSON.parse(window.localStorage.getItem(key)).sidebar, 300);
+  });
+
   it('keeps block actions and preview controls inside narrow panels', async () => {
     const frame = document.createElement('iframe');
     const loaded = new Promise((resolve) => {
