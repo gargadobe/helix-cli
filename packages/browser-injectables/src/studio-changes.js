@@ -76,6 +76,10 @@ export function initChanges(studio) {
   messageLabel.remove();
   const comparison = createContentComparison(studio);
   const expanded = new Map();
+  const selectedContent = new Set();
+  let selectionInitialized = false;
+  let authExpanded = false;
+  let progress = '';
   const tabs = document.createElement('div');
   tabs.className = 'changes-tabs';
   tabs.setAttribute('role', 'tablist');
@@ -149,19 +153,41 @@ export function initChanges(studio) {
     if (review) {
       review.disabled = busy || authBusy || authentication.state === 'waiting'
         || studio.dirty || !selectedPaths().length;
+      const ready = publish?.dataset.available === 'true';
+      review.classList.toggle('primary', !ready);
+      review.classList.toggle('quiet', ready);
+      publish?.classList.toggle('primary', ready);
+      const summary = panel.querySelector('[data-review-status]');
+      const count = selectedPaths().length;
+      summary.dataset.ready = String(ready && !studio.dirty);
+      if (progress) {
+        summary.textContent = progress;
+      } else if (studio.dirty) {
+        summary.textContent = 'Save your document to continue.';
+      } else if (!count) {
+        summary.textContent = 'Select files to review.';
+      } else {
+        summary.textContent = `${count} ${count === 1 ? 'file' : 'files'} selected · ${ready ? 'reviewed and ready' : 'review required'}`;
+      }
+    }
+    panel.querySelectorAll('[data-da-file]').forEach((input) => {
+      input.toggleAttribute('disabled', busy || authBusy || authentication.state === 'waiting');
+    });
+    const authControl = panel.querySelector('[data-da-auth]');
+    if (authControl) {
+      authControl.disabled = busy || authBusy || authentication.method === 'api-token';
     }
   };
-  const selectionOf = (group, section, publish) => () => {
+  const selectionOf = (group, publish) => () => {
     const selected = selectedPaths();
+    selectedContent.clear();
+    selected.forEach((file) => selectedContent.add(file));
     const same = JSON.stringify(selected.slice().sort())
       === JSON.stringify(group.reviewed.slice().sort());
-    publish.setAttribute('data-available', String(group.canPublish && same));
+    publish.setAttribute('data-available', String(group.canPublish && same && selected.length > 0));
     publish.toggleAttribute('disabled', busy || authBusy || authentication.state === 'waiting'
-      || studio.dirty || !group.canPublish || !same);
-    const review = section.querySelector('[data-da-action="review"]');
-    if (review) {
-      review.disabled = busy || studio.dirty || !selected.length;
-    }
+      || studio.dirty || !group.canPublish || !same || !selected.length);
+    updateDraft();
   };
   const renderAuth = () => {
     const region = panel.querySelector('.changes-auth');
@@ -177,7 +203,12 @@ export function initChanges(studio) {
     control.type = 'button';
     control.dataset.daAuth = waiting ? 'cancel' : 'signin';
     control.textContent = waiting ? 'Cancel sign-in' : 'Sign in with Adobe';
+    if (!waiting && authentication.authenticated) {
+      control.textContent = 'Switch Adobe account';
+    }
+    control.className = 'quiet';
     control.disabled = busy || authBusy || authentication.method === 'api-token';
+    control.hidden = authentication.method === 'api-token';
     control.addEventListener('click', async () => {
       if (authBusy) {
         return;
@@ -215,14 +246,32 @@ export function initChanges(studio) {
         refresh();
       }
     });
-    region.replaceChildren(text, control);
+    const account = document.createElement('details');
+    account.className = 'changes-account';
+    account.open = waiting || !authentication.authenticated || authExpanded;
+    const accountSummary = document.createElement('summary');
+    accountSummary.textContent = authentication.authenticated ? 'Adobe account · Signed in' : 'Adobe account · Sign in required';
+    if (authentication.method === 'api-token') {
+      accountSummary.textContent = 'DA API token · Configured';
+    }
+    accountSummary.dataset.authenticated = String(!!authentication.authenticated);
+    accountSummary.addEventListener('click', () => {
+      authExpanded = !account.open;
+    });
+    if (waiting) {
+      accountSummary.textContent = 'Adobe sign-in · Waiting…';
+    }
+    const accountBody = document.createElement('div');
+    accountBody.append(text, control);
+    account.append(accountSummary, accountBody);
+    region.replaceChildren(account);
     if (waiting && authentication.loginUrl) {
       const link = document.createElement('a');
       link.href = authentication.loginUrl;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
       link.textContent = 'Open Adobe sign-in';
-      region.append(link);
+      accountBody.append(link);
     }
     panel.querySelector('[data-da-action="connect"]')?.toggleAttribute(
       'disabled',
@@ -277,6 +326,8 @@ export function initChanges(studio) {
       return;
     }
     busy = true;
+    progress = 'Connecting to DA…';
+    updateDraft();
     control.setAttribute('disabled', '');
     try {
       const result = await studio.mutate(`${studio.route}/changes/content/connect`, 'POST', { org, site });
@@ -285,6 +336,7 @@ export function initChanges(studio) {
       studio.message(error.message, true);
     } finally {
       busy = false;
+      progress = '';
       // eslint-disable-next-line no-use-before-define
       refresh();
     }
@@ -298,6 +350,11 @@ export function initChanges(studio) {
       return;
     }
     busy = true;
+    progress = 'Reviewing current DA source…';
+    const review = panel.querySelector('[data-da-action="review"]');
+    review.textContent = 'Reviewing DA source…';
+    review.setAttribute('aria-busy', 'true');
+    updateDraft();
     try {
       const result = await studio.mutate(`${studio.route}/changes/content/review`, 'POST', {
         paths, revision: group.revision,
@@ -308,6 +365,7 @@ export function initChanges(studio) {
       studio.message(error.message, true);
     } finally {
       busy = false;
+      progress = '';
       // eslint-disable-next-line no-use-before-define
       refresh();
     }
@@ -382,6 +440,8 @@ export function initChanges(studio) {
       return;
     }
     busy = true;
+    progress = target === 'content' ? 'Uploading DA source…' : 'Pushing code…';
+    updateDraft();
     panel.querySelectorAll('[data-publish]').forEach((control) => {
       control.setAttribute('disabled', '');
     });
@@ -401,6 +461,7 @@ export function initChanges(studio) {
       studio.message(error.message, true);
     } finally {
       busy = false;
+      progress = '';
       // eslint-disable-next-line no-use-before-define
       refresh();
     }
@@ -415,7 +476,7 @@ export function initChanges(studio) {
       checkbox.type = 'checkbox';
       checkbox.dataset.daFile = file.path;
       checkbox.setAttribute('aria-label', `Select ${file.path} for DA review`);
-      checkbox.checked = group.reviewed.includes(file.path);
+      checkbox.checked = selectedContent.has(file.path);
       checkbox.disabled = busy;
       label.append(checkbox);
       item.append(label);
@@ -430,8 +491,9 @@ export function initChanges(studio) {
     badge.textContent = file.status === 'local' ? 'Local' : file.status.slice(0, 1).toUpperCase();
     badge.setAttribute('aria-label', file.status);
     const name = document.createElement('span');
+    name.className = 'change-file-name';
     name.textContent = file.path.split('/').pop();
-    button.append(badge, name);
+    button.append(name, badge);
     button.addEventListener('click', () => showDiff(target, file.path));
     item.append(button);
     return item;
@@ -453,6 +515,18 @@ export function initChanges(studio) {
       list.replaceChildren();
       for (const target of ['content', 'code']) {
         const group = state[target];
+        if (group.mode === 'http' && !group.canConnect) {
+          if (!selectionInitialized) {
+            group.reviewed.forEach((file) => selectedContent.add(file));
+            selectionInitialized = true;
+          }
+          const available = new Set(group.files.map((file) => file.path));
+          for (const file of selectedContent) {
+            if (!available.has(file)) {
+              selectedContent.delete(file);
+            }
+          }
+        }
         tabs.querySelector(`[data-changes-target="${target}"] .badge`).textContent = group.files.length;
         const section = document.createElement('section');
         section.className = 'change-group';
@@ -461,12 +535,22 @@ export function initChanges(studio) {
         section.setAttribute('aria-labelledby', `changes-tab-${target}`);
         section.hidden = activeTab !== target;
         const connection = document.createDocumentFragment();
+        const context = document.createElement('div');
+        context.className = 'changes-context';
         const heading = document.createElement('h3');
-        heading.textContent = target === 'code' ? 'Code → Git' : 'Content → DA';
-        section.append(heading);
+        heading.textContent = target === 'code' ? 'Git repository' : 'DA content';
+        context.append(heading);
         if (group.destination) {
-          section.append(hint(`${group.destination}${group.branch ? ` · ${group.branch}` : ''}`));
+          const destination = hint(`${group.destination}${group.branch ? ` · ${group.branch}` : ''}`);
+          destination.classList.add('change-destination');
+          destination.title = destination.textContent;
+          context.append(destination);
         }
+        section.append(context);
+        const actions = document.createElement('div');
+        actions.className = 'changes-actions';
+        actions.setAttribute('role', 'region');
+        actions.setAttribute('aria-label', target === 'code' ? 'Git publishing' : 'DA publishing');
         if (group.canConnect) {
           const label = document.createElement('label');
           label.className = 'changes-message';
@@ -485,22 +569,25 @@ export function initChanges(studio) {
           connection.append(label, connect);
         }
         if (group.ahead) {
-          section.append(hint(`${group.ahead} local commit${group.ahead === 1 ? '' : 's'} ahead of the tracked branch.`));
+          context.append(hint(`${group.ahead} local commit${group.ahead === 1 ? '' : 's'} ahead of the tracked branch.`));
         }
         const files = fileTree(group.files, fileRow(target, group), expanded, target);
         section.append(files);
         if (!group.files.length) {
-          section.append(hint('No saved file changes.'));
+          const empty = document.createElement('li');
+          empty.className = 'empty';
+          empty.textContent = 'No saved file changes.';
+          files.append(empty);
         }
         if (group.reason) {
-          section.append(hint(group.reason));
+          actions.append(hint(group.canReview ? 'Updates DA source, not the live site.' : group.reason));
         }
         if (target === 'content') {
           const auth = document.createElement('div');
           auth.className = 'changes-auth';
-          section.append(auth, connection);
+          actions.append(auth, connection);
         } else {
-          section.append(messageLabel);
+          actions.append(messageLabel);
         }
         const publish = document.createElement('button');
         publish.type = 'button';
@@ -514,18 +601,23 @@ export function initChanges(studio) {
         publish.disabled = busy || !group.canPublish;
         publish.addEventListener('click', publishGroup(target, group, publish));
         if (group.canReview) {
+          const summary = hint('');
+          summary.dataset.reviewStatus = '';
+          summary.setAttribute('role', 'status');
+          actions.append(summary);
           const review = document.createElement('button');
           review.type = 'button';
-          review.textContent = 'Review selected DA files';
+          review.textContent = 'Review selected files';
           review.dataset.daAction = 'review';
           review.disabled = busy || studio.dirty || !selectedPaths().length;
           review.addEventListener('click', reviewGroup(group));
-          section.append(review);
+          actions.append(review);
         }
-        section.append(publish);
+        actions.append(publish);
+        section.append(actions);
         list.append(section);
         if (group.mode === 'http') {
-          const updateSelection = selectionOf(group, section, publish);
+          const updateSelection = selectionOf(group, publish);
           section.addEventListener('change', updateSelection);
           updateSelection();
         }
@@ -569,6 +661,7 @@ export function initChanges(studio) {
     }
   });
   studio.on('change', updateDraft);
+  studio.on('dirty', updateDraft);
   studio.on('saved', () => {
     refreshIfVisible();
     comparison?.refresh();

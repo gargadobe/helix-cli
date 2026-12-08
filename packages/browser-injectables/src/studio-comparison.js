@@ -157,6 +157,9 @@ export function createContentComparison(studio) {
     if (focus) {
       document.querySelector('.view-switch [data-view="preview"]')?.click();
       closeButton.focus({ preventScroll: true });
+      if (window.matchMedia('(max-width: 760px)').matches) {
+        region.scrollIntoView({ block: 'start' });
+      }
     }
     try {
       const result = await studio.request(`${studio.route}/changes/diff?target=content&path=${encodeURIComponent(file)}`);

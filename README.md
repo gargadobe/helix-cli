@@ -148,7 +148,11 @@ collapsible folder trees and per-file comparisons. Content comparisons use the
 right Preview pane to show read-only **Before** and **Saved locally** authoring
 views side by side, without replacing an unsaved editor draft. Choose **Back to
 preview** to restore the site preview. Code comparisons remain source-based; the
-Code tab contains the Git commit message and push action.
+Code tab contains the Git commit message and push action. Publishing controls
+stay separate from the scrolling file tree. Content selections survive refresh,
+but uploading still requires a matching DA review. Account details collapse
+after sign-in, and routine feedback appears in the workspace status strip
+instead of covering the document.
 
 In **Changes → Content**, choose **Sign in with Adobe** to explicitly open Adobe
 IMS in your browser. The local callback validates a one-time state and caches the
@@ -166,7 +170,7 @@ The token must have access to that DA destination; it is never returned to the U
 or included in content or code commits. Background DA requests never open a
 browser; only the explicit sign-in action does.
 
-Select the local documents to send, choose **Review selected DA files**, inspect
+Select the local documents to send, choose **Review selected files**, inspect
 their comparisons against the current DA source, then confirm **Push content to DA**.
 Unselected pages are not uploaded. Studio checks the remote source again before
 writing and refuses to overwrite a newer remote edit. Updating DA source does not

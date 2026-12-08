@@ -107,7 +107,6 @@ const SHELL = `<!doctype html>
 <ul id="block-list" class="cards"></ul></section>
 <section role="tabpanel" id="panel-changes" aria-labelledby="tab-changes" hidden>
 <div class="panel-head"><h2>Changes</h2><button id="changes-refresh" type="button" class="icon-button" data-icon="refresh" aria-label="Refresh changes"></button></div>
-<p class="hint">Review saved local changes. Content goes to DA; code goes to Git. Saving does not publish.</p>
 <p id="changes-draft" class="hint" role="status" hidden>Save your document before pushing content. Unsaved editor changes are not included.</p>
 <label class="changes-message" for="changes-message">Code commit message<textarea id="changes-message" rows="3" maxlength="500" required placeholder="Describe the code changes"></textarea></label>
 <div id="changes-list"></div>
@@ -118,9 +117,8 @@ const SHELL = `<!doctype html>
 <div class="agent-context"><span id="agent-status" class="badge" role="status">Not checked</span>
 <p>Current page <code id="agent-page">No page open</code></p></div>
 <div id="agent-workspace" class="agent-workspace">
-<span class="agent-symbol" data-icon="sparkles" aria-hidden="true"></span>
-<h3>Your agent, in your workspace.</h3>
-<p>Connect an installed agent to chat and change this project using your existing CLI account.</p>
+<h3>Connect a local agent</h3>
+<p>Use your existing CLI account to edit this project and review requested tool approvals.</p>
 <ul id="agent-list" class="agent-list" aria-label="Local agents"></ul>
 <button id="agent-refresh" type="button" class="quiet with-text" data-icon="refresh">Refresh agents</button>
 <p class="hint">Connecting starts the local CLI in this project. Its configured model may receive project content, and its tools can modify files. Existing CLI permissions still apply. Review requested tool approvals and your Git diff; this is not a sandbox.</p>
@@ -160,7 +158,10 @@ const SHELL = `<!doctype html>
 <div class="preview-context"><span class="local-indicator" aria-hidden="true"></span><span id="preview-state">Saved content · local code</span></div>
 <div class="stage"><iframe id="preview" title="Rendered site preview" sandbox="allow-scripts allow-same-origin"></iframe></div>
 </section></div></main>
-<div id="status" class="toast" role="status" aria-live="polite" hidden></div></body></html>`;
+<footer class="workspace-status" aria-label="Workspace status">
+<span class="workspace-status-label"><span class="local-indicator" aria-hidden="true"></span>Local workspace</span>
+<span id="status" role="status" aria-live="polite" hidden></span>
+<span class="workspace-status-help">Save locally · Publish from Changes</span></footer></body></html>`;
 
 export default class ContentStudio {
   constructor(project, server) {

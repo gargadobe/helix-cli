@@ -124,7 +124,7 @@ describe('Studio Changes panel', () => {
     assert.isNull(panel.querySelector('#changes-message'));
     await open();
     assert.deepEqual([...panel.querySelectorAll('h3')].map((heading) => heading.textContent), [
-      'Content → DA', 'Code → Git',
+      'DA content', 'Git repository',
     ]);
     assert.isNotNull(panel.querySelector('button[title="scripts/app.js"]'));
     assert.include(panel.textContent, 'index.html');
@@ -161,7 +161,7 @@ describe('Studio Changes panel', () => {
     const folder = panel.querySelector('[data-change-folder="code:blocks/cards/"]');
     assert.equal(folder.querySelector('summary > span').textContent, 'cards');
     assert.equal(folder.querySelector('summary .badge').textContent, '2');
-    assert.deepEqual([...folder.querySelectorAll('button > span:last-child')].map((name) => name.textContent), [
+    assert.deepEqual([...folder.querySelectorAll('.change-file-name')].map((name) => name.textContent), [
       'cards.css', 'cards.js',
     ]);
     assert.equal(panel.querySelector('#changes-tab-code .badge').textContent, '4');
@@ -381,7 +381,7 @@ describe('Studio Changes panel', () => {
     await open();
     accepted = true;
     studio.dirty = true;
-    events.get('change')();
+    events.get('dirty')();
     assert.isTrue(panel.querySelector('[data-publish="content"]').disabled);
     assert.isFalse(panel.querySelector('[data-publish="code"]').disabled);
     assert.isFalse(panel.querySelector('#changes-draft').hidden);
@@ -463,5 +463,76 @@ describe('Studio Changes panel', () => {
       '/studio/changes/publish/content', 'POST',
       { revision: 'content-review', message: 'Update code', paths: ['index.html'] },
     ]);
+  });
+
+  it('preserves pending selections across refresh and prunes files that disappear', async () => {
+    Object.assign(state.content, {
+      mode: 'http',
+      canReview: true,
+      reviewed: ['index.html'],
+      files: [{ path: 'index.html', status: 'modified' }, { path: 'nav.html', status: 'local' }],
+    });
+    await open();
+    panel.querySelector('[data-da-file="nav.html"]').click();
+    assert.include(panel.querySelector('[data-review-status]').textContent, '2 files selected');
+    assert.isTrue(panel.querySelector('[data-publish="content"]').disabled);
+    panel.querySelector('#changes-refresh').click();
+    await waitFor(() => requests.length === 2
+      && panel.querySelector('#changes-list').getAttribute('aria-busy') === 'false');
+    assert.isTrue(panel.querySelector('[data-da-file="index.html"]').checked);
+    assert.isTrue(panel.querySelector('[data-da-file="nav.html"]').checked);
+    state.content.files.shift();
+    state.content.reviewed = [];
+    state.content.canPublish = false;
+    panel.querySelector('#changes-refresh').click();
+    await waitFor(() => !panel.querySelector('[data-da-file="index.html"]'));
+    assert.isTrue(panel.querySelector('[data-da-file="nav.html"]').checked);
+    panel.querySelector('[data-da-file="nav.html"]').click();
+    events.get('saved')();
+    await waitFor(() => requests.length === 4
+      && panel.querySelector('#changes-list').getAttribute('aria-busy') === 'false');
+    assert.isFalse(panel.querySelector('[data-da-file="nav.html"]').checked);
+    assert.include(panel.querySelector('[data-review-status]').textContent, 'Select files');
+  });
+
+  it('shows review progress and locks selection and sign-in until the request settles', async () => {
+    Object.assign(state.content, {
+      mode: 'http', canReview: true, canPublish: false, reviewed: [],
+    });
+    await open();
+    panel.querySelector('[data-da-file]').click();
+    let finish;
+    studio.mutate = () => new Promise((resolve) => {
+      finish = () => {
+        Object.assign(state.content, { canPublish: true, reviewed: ['index.html'] });
+        resolve({ message: 'Reviewed' });
+      };
+    });
+    panel.querySelector('[data-da-action="review"]').click();
+    await waitFor(() => finish);
+    assert.include(panel.querySelector('[data-review-status]').textContent, 'Reviewing');
+    assert.isTrue(panel.querySelector('[data-da-action="review"]').disabled);
+    assert.isTrue(panel.querySelector('[data-da-file]').disabled);
+    assert.isTrue(panel.querySelector('[data-da-auth]').disabled);
+    finish();
+    await waitFor(() => !panel.querySelector('[data-publish="content"]').disabled);
+    assert.include(panel.querySelector('[data-review-status]').textContent, 'reviewed and ready');
+    assert.isTrue(panel.querySelector('[data-publish="content"]').classList.contains('primary'));
+    assert.isFalse(panel.querySelector('[data-da-action="review"]').classList.contains('primary'));
+  });
+
+  it('keeps authenticated account controls compact and preserves explicit disclosure', async () => {
+    state.authentication = { authenticated: true, method: 'cached', state: 'idle' };
+    await open();
+    assert.isFalse(panel.querySelector('.changes-account').open);
+    assert.include(panel.querySelector('.changes-account summary').textContent, 'Signed in');
+    panel.querySelector('.changes-account summary').click();
+    assert.isTrue(panel.querySelector('.changes-account').open);
+    panel.querySelector('#changes-refresh').click();
+    await waitFor(() => requests.length === 2
+      && panel.querySelector('#changes-list').getAttribute('aria-busy') === 'false');
+    assert.isTrue(panel.querySelector('.changes-account').open);
+    assert.equal(panel.querySelector('[data-da-auth]').textContent, 'Switch Adobe account');
+    assert.equal(mutations.length, 0);
   });
 });

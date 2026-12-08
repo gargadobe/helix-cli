@@ -21,6 +21,7 @@ import { createDialog } from './studio-dialog.js';
 import { initChanges } from './studio-changes.js';
 
 const route = '/.aem/cli/studio';
+const authoringStyles = new URL('./studio.css', import.meta.url).href;
 const $ = (selector) => document.querySelector(selector);
 const pageInput = $('#page-path');
 const saveButton = $('#save');
@@ -57,6 +58,7 @@ function message(text, error = false) {
     $('#notice-message').textContent = error ? text : '';
   }
   status.textContent = text;
+  status.title = text;
   status.classList.toggle('error', error);
   status.hidden = !text || (error && !!notice);
   clearTimeout(toastTimer);
@@ -173,9 +175,13 @@ function refreshPreview() {
 }
 
 function markDirty() {
+  const firstEdit = !dirty;
   dirty = true;
   saveButton.disabled = busy;
   showState();
+  if (firstEdit) {
+    emit('dirty');
+  }
 }
 
 function cleanHtml() {
@@ -388,8 +394,8 @@ async function load(pathname, { force = false } = {}) {
       };
       // WebKit needs allow-scripts for parent listeners; CSP still blocks authored scripts.
       documentFrame.srcdoc = `<!doctype html><html data-studio-document="${documentId}"><head>
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self' https: data:; base-uri 'self'; form-action 'none'">
-        <link rel="stylesheet" href="${route}/studio.css"></head>
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src ${authoringStyles}; img-src ${window.location.origin} https: data:; base-uri 'none'; form-action 'none'">
+        <link rel="stylesheet" href="${authoringStyles}"></head>
         <body class="authoring">${content.innerHTML}</body></html>`;
     });
     refreshPreview();
@@ -420,7 +426,7 @@ function clear() {
   clearTimeout(changeTimer);
   documentFrame.onload = null;
   documentFrame.srcdoc = `<!doctype html><html lang="en"><head><meta charset="utf-8">
-    <link rel="stylesheet" href="${route}/studio.css"></head><body class="authoring welcome">
+    <link rel="stylesheet" href="${authoringStyles}"></head><body class="authoring welcome">
     <h1>Your next page starts here.</h1><p>Open Pages to create a local page or choose an existing one.</p>
     <p>Edits stay in your project. Nothing is published automatically.</p></body></html>`;
   previewFrame.removeAttribute('src');

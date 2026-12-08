@@ -83,6 +83,19 @@ describe('Local content Studio browser', () => {
     frame.remove();
   });
 
+  it('loads authoring styles inside the script-blocked document in every browser', async () => {
+    await waitFor(() => editor.ownerDocument.styleSheets.length > 0);
+    assert.equal(
+      editor.ownerDocument.styleSheets[0].href,
+      new URL('../src/studio.css', import.meta.url).href,
+    );
+    assert.equal(frame.contentWindow.getComputedStyle(editor).fontSize, '16px');
+    assert.include(
+      editor.ownerDocument.querySelector('meta[http-equiv="Content-Security-Policy"]').content,
+      "script-src 'none'",
+    );
+  });
+
   it('ignores a stale authoring load event while the next document is opening', async () => {
     const documentFrame = doc.querySelector('#document');
     const descriptor = Object.getOwnPropertyDescriptor(frame.contentWindow.HTMLIFrameElement.prototype, 'srcdoc');
