@@ -302,8 +302,8 @@ describe('Studio Changes panel', () => {
     await open();
     const contentFolder = panel.querySelector('#changes-content summary');
     const contentFile = panel.querySelector('#changes-content .change-file');
-    assert.equal(contentFolder.getBoundingClientRect().height, 32);
-    assert.equal(contentFile.getBoundingClientRect().height, 32);
+    assert.equal(contentFolder.getBoundingClientRect().height, 36);
+    assert.equal(contentFile.getBoundingClientRect().height, 36);
     assert.equal(contentFile.getBoundingClientRect().left
       - contentFolder.getBoundingClientRect().left, 16);
     assert.equal(contentFile.querySelector('button > svg').getBoundingClientRect().left
@@ -311,7 +311,7 @@ describe('Studio Changes panel', () => {
     panel.querySelector('#changes-tab-code').click();
     const codeFolder = panel.querySelector('#changes-code .change-folder summary');
     const codeFile = panel.querySelector('[data-change-path="blocks/cards.js"]').parentElement;
-    assert.equal(codeFile.getBoundingClientRect().height, 32);
+    assert.equal(codeFile.getBoundingClientRect().height, 36);
     assert.equal(codeFile.querySelector('button > svg').getBoundingClientRect().left
       - codeFolder.querySelector('svg:not(.tree-chevron)').getBoundingClientRect().left, 16);
   });

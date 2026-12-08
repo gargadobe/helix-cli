@@ -85,6 +85,22 @@ describe('Studio resizable workspace', () => {
     assert.equal(workspace.querySelector('[data-resize="sidebar"]').getAttribute('aria-valuenow'), '300');
   });
 
+  it('reserves workspace gutters and padding when clamping resizable panes', () => {
+    dispose();
+    workspace.style.boxSizing = 'border-box';
+    workspace.style.paddingInline = '12px';
+    workspace.style.columnGap = '8px';
+    dispose = initLayout(workspace);
+    const side = workspace.querySelector('[data-resize="sidebar"]');
+    const editor = workspace.querySelector('[data-resize="editor"]');
+    press(side, 'End');
+    assert.equal(side.getAttribute('aria-valuenow'), '712');
+    assert.equal(editor.getAttribute('aria-valuenow'), '220');
+    press(side, 'Home');
+    press(editor, 'End');
+    assert.equal(editor.getAttribute('aria-valuenow'), '732');
+  });
+
   it('gives the AI assistant panel its own wider, persisted width', async () => {
     dispose();
     const panel = document.createElement('section');
@@ -146,6 +162,39 @@ describe('Studio resizable workspace', () => {
         assert.isAtMost(doc.documentElement.scrollWidth, frame.contentWindow.innerWidth + 1);
         for (const element of doc.querySelectorAll('[role="tabpanel"], .card, .pane-heading')) {
           assert.isAtMost(element.scrollWidth, element.clientWidth + 1, `${width}: ${element.className}`);
+        }
+      }
+    } finally {
+      frame.remove();
+    }
+  });
+
+  it('keeps every approval choice visible in a narrow assistant panel', async () => {
+    const frame = document.createElement('iframe');
+    const loaded = new Promise((resolve) => {
+      frame.onload = resolve;
+    });
+    frame.srcdoc = `<link rel="stylesheet" href="${new URL('../src/studio.css', import.meta.url)}">
+      <aside class="sidebar" style="width:calc(100% - 80px)">
+      <div class="agent-permissions"><div class="approval-card"><strong>Allow this file edit?</strong>
+      <div class="approval-actions"><button class="primary">Allow</button>
+      <button>Allow all</button><button>Deny</button></div></div></div></aside>`;
+    document.body.append(frame);
+    try {
+      await loaded;
+      for (const width of [320, 375, 414, 768]) {
+        frame.style.width = `${width}px`;
+        // eslint-disable-next-line no-await-in-loop -- Check each rendered panel width.
+        await new Promise((resolve) => {
+          frame.contentWindow.requestAnimationFrame(resolve);
+        });
+        const doc = frame.contentDocument;
+        const card = doc.querySelector('.approval-card').getBoundingClientRect();
+        for (const button of doc.querySelectorAll('.approval-actions button')) {
+          const bounds = button.getBoundingClientRect();
+          assert.isAtLeast(bounds.left, card.left);
+          assert.isAtMost(bounds.right, card.right);
+          assert.isAtMost(button.scrollWidth, button.clientWidth + 1);
         }
       }
     } finally {

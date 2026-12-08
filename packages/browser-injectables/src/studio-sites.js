@@ -9,7 +9,7 @@
  * OF ANY KIND, either express or implied. See the License for the specific language
  * governing permissions and limitations under the License.
  */
-import { iconButton } from './studio-icons.js';
+import { icon, iconButton } from './studio-icons.js';
 
 // eslint-disable-next-line import/prefer-default-export
 export function initSites(studio) {
@@ -22,8 +22,8 @@ export function initSites(studio) {
   dashboard.className = 'studio-dialog sites-dashboard';
   dashboard.setAttribute('aria-labelledby', 'sites-title');
   dashboard.innerHTML = `
-    <header class="sites-heading"><div><h2 id="sites-title">Local sites</h2>
-    <p class="hint">Your EDS projects, kept on this computer.</p></div></header>
+    <header class="sites-heading"><div><span class="sites-product">AEM Studio</span><h2 id="sites-title">Your local sites</h2>
+    <p>Pick up a project, or start something new. Your files stay on this computer.</p></div></header>
     <div class="sites-tools"><label class="search"><span class="sr-only">Search local sites</span>
     <input id="sites-search" type="search" placeholder="Search sites or folders" autocomplete="off"></label>
     <button type="button" class="quiet" id="sites-refresh">Refresh</button>
@@ -45,7 +45,8 @@ export function initSites(studio) {
     </form>
     <p id="sites-status" class="hint" role="status" aria-live="polite"></p>
     <ul class="sites-list" aria-label="Local Studio sites"></ul>
-    <footer class="sites-footer"><span class="hint" id="sites-storage"></span></footer>`;
+    <footer class="sites-footer"><span class="hint">Local projects. Real EDS previews. Publish only when you choose.</span>
+    <details><summary>Storage details</summary><span class="hint" id="sites-storage"></span></details></footer>`;
   const close = iconButton('close', 'Close local sites');
   dashboard.querySelector('.sites-heading').append(close);
   document.body.append(dashboard);
@@ -56,6 +57,9 @@ export function initSites(studio) {
   const search = $('#sites-search');
   const mode = $('#sites-mode');
   const directory = $('#sites-directory');
+  $('.sites-tools .search').prepend(icon('search'));
+  $('#sites-refresh').prepend(icon('refresh'));
+  $('#sites-add').prepend(icon('add'));
   let state;
   let working = false;
   let loading = false;
@@ -117,6 +121,14 @@ export function initSites(studio) {
       const item = document.createElement('li');
       item.className = 'site-entry';
       item.toggleAttribute('data-current', site.current);
+      item.toggleAttribute('data-unavailable', !site.available);
+      const cover = document.createElement('div');
+      cover.className = 'site-cover';
+      cover.setAttribute('aria-hidden', 'true');
+      cover.append(icon('pages'));
+      const kind = document.createElement('span');
+      kind.textContent = 'Local EDS project';
+      cover.append(kind);
       const text = document.createElement('div');
       text.className = 'site-description';
       const heading = document.createElement('strong');
@@ -147,10 +159,11 @@ export function initSites(studio) {
       open.className = 'quiet';
       open.textContent = site.current ? 'Return to site' : 'Open site';
       open.setAttribute('aria-label', `${open.textContent} ${site.name}`);
+      open.append(icon('arrow-right'));
       open.dataset.unavailable = String(!site.available);
       open.addEventListener('click', openSite(site));
       actions.append(badge, open);
-      item.append(text, actions);
+      item.append(cover, text, actions);
       list.append(item);
     }
     if (!sites.length) {

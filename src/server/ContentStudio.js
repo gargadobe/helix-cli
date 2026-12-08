@@ -67,7 +67,7 @@ const SHELL = `<!doctype html>
 <link rel="stylesheet" href="${ROUTE}/studio-sites.css">
 <script type="module" src="${ROUTE}/studio.js"></script></head>
 <body class="studio"><a class="skip-link" href="#studio-workspace">Skip to workspace</a><header class="topbar">
-<div class="brand"><span class="mark" aria-hidden="true">A</span><strong>AEM Studio</strong></div>
+<div class="brand"><span class="mark" data-icon="studio" aria-hidden="true"></span><strong>AEM Studio</strong></div>
 <button type="button" class="project-context" id="workspace-switcher" aria-haspopup="dialog" aria-controls="sites-dashboard" aria-label="Open local sites dashboard"><strong id="project-name">Local project</strong><span>Local workspace</span><span class="workspace-chevron" data-icon="chevron-right" aria-hidden="true"></span></button>
 <form id="page-form" class="path-field"><label for="page-path" class="sr-only">Page path</label>
 <span data-icon="pages" aria-hidden="true"></span>
@@ -206,7 +206,7 @@ const SHELL = `<!doctype html>
 <footer class="workspace-status" aria-label="Workspace status">
 <span class="workspace-status-label"><span class="local-indicator" aria-hidden="true"></span>Local workspace</span>
 <span id="status" role="status" aria-live="polite" hidden></span>
-<span class="workspace-status-help">Save locally · Publish from Changes</span></footer></body></html>`;
+<span class="workspace-status-help">Local first · Publish deliberately</span></footer></body></html>`;
 
 export default class ContentStudio {
   constructor(project, server) {

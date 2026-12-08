@@ -49,7 +49,10 @@ export function initLayout(workspace = document.querySelector('.workspace')) {
   };
   const minSide = () => (assistant() ? MIN_AI : MIN_SIDEBAR);
   const dimensions = () => {
-    const width = workspace.clientWidth - workspace.querySelector('.rail').offsetWidth;
+    const style = window.getComputedStyle(workspace);
+    const spacing = (parseFloat(style.columnGap) || 0) * 3
+      + (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+    const width = workspace.clientWidth - workspace.querySelector('.rail').offsetWidth - spacing;
     const side = clamp(assistant() ? ai : sidebar, minSide(), width - MIN_PANE * 2);
     const remaining = width - side;
     const editor = clamp(remaining * ratio, MIN_PANE, remaining - MIN_PANE);

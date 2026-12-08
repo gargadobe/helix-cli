@@ -760,13 +760,13 @@ describe('Local content Studio browser', () => {
     const folder = doc.querySelector('[data-folder-path="/communities"]');
     const row = folder.querySelector('.tree-row');
     const child = folder.querySelector('.tree-children .tree-row');
-    assert.equal(row.getBoundingClientRect().height, 32);
+    assert.equal(row.getBoundingClientRect().height, 36);
     assert.equal(child.getBoundingClientRect().left - row.getBoundingClientRect().left, 16);
     doc.querySelector('#tab-outline').click();
     const section = doc.querySelector('#outline .section > .select');
     const block = doc.querySelector('#outline .block > .select');
-    assert.equal(section.getBoundingClientRect().height, 32);
-    assert.equal(block.getBoundingClientRect().height, 32);
+    assert.equal(section.getBoundingClientRect().height, 36);
+    assert.equal(block.getBoundingClientRect().height, 36);
     assert.equal(block.getBoundingClientRect().left - section.getBoundingClientRect().left, 16);
   });
 
