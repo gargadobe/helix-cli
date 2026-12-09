@@ -225,7 +225,7 @@ export function initChanges(studio) {
     menu.append(status);
     dropdown.append(summary, menu);
     dropdown.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && dropdown.open) {
         event.preventDefault();
         event.stopPropagation();
         dropdown.open = false;
@@ -517,13 +517,11 @@ export function initChanges(studio) {
       diff.close();
     });
     const editors = editorDropdown(file);
-    const controls = document.createElement('div');
-    controls.className = 'code-review-actions';
-    controls.append(close, editors);
-    diff.replaceChildren(controls, hint('Loading saved-file comparison…'));
+    const controls = comparison ? [] : [close, editors];
+    diff.replaceChildren(...controls, hint('Loading saved-file comparison…'));
     diff.hidden = false;
     diff.classList.toggle('code-review', !!comparison);
-    comparison?.showCode(file, diff);
+    const comparisonClose = comparison?.showCode(file, diff, editors);
     if (!diff.open) {
       if (comparison) {
         diff.show();
@@ -531,6 +529,7 @@ export function initChanges(studio) {
         diff.showModal();
       }
     }
+    comparisonClose?.focus({ preventScroll: true });
     try {
       const result = await studio.request(`${studio.route}/changes/diff?target=${target}&path=${encodeURIComponent(file)}`);
       if (current !== diffGeneration) {
@@ -539,7 +538,7 @@ export function initChanges(studio) {
       const title = document.createElement('h3');
       title.className = 'sr-only';
       title.textContent = result.path;
-      diff.replaceChildren(title, controls);
+      diff.replaceChildren(title, ...controls);
       if (result.binary) {
         diff.append(hint('Binary file or large comparison. Review this file in your editor.'));
       } else {
@@ -561,7 +560,7 @@ export function initChanges(studio) {
       }
     } catch (error) {
       if (current === diffGeneration) {
-        diff.replaceChildren(controls, hint(error.message));
+        diff.replaceChildren(...controls, hint(error.message));
       }
     }
   };

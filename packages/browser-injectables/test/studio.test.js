@@ -523,6 +523,41 @@ describe('Local content Studio browser', () => {
     assert.isTrue(doc.querySelector('#save').disabled);
   });
 
+  it('gives style previews a wide workspace and keeps short-screen dialog controls reachable', async () => {
+    const stylesheet = doc.createElement('link');
+    stylesheet.rel = 'stylesheet';
+    stylesheet.href = new URL('../src/studio.css', import.meta.url).href;
+    await new Promise((resolve) => {
+      stylesheet.onload = resolve;
+      doc.head.append(stylesheet);
+    });
+    frame.style.width = '1280px';
+    frame.style.height = '850px';
+    frame.style.border = '0';
+    doc.querySelector('#tab-blocks').click();
+    doc.querySelector('[aria-label="Try styles for Hero"]').click();
+    const dialog = doc.querySelector('.block-variants');
+    await waitFor(() => dialog.querySelector('iframe'));
+    assert.equal(dialog.getBoundingClientRect().width, 1000);
+    assert.equal(frame.contentWindow.getComputedStyle(dialog.querySelector('h2')).fontSize, '16px');
+    const stage = dialog.querySelector('.variant-stage');
+    assert.isAbove(stage.getBoundingClientRect().height, 400);
+    frame.style.width = '320px';
+    frame.style.height = '500px';
+    const bounds = dialog.getBoundingClientRect();
+    assert.isAtLeast(bounds.left, 0);
+    assert.isAtMost(bounds.right, 320);
+    assert.isAtMost(bounds.height, 476);
+    assert.isAtMost(dialog.scrollWidth, dialog.clientWidth);
+    dialog.querySelector('footer').scrollIntoView({ block: 'end' });
+    assert.isAtMost(dialog.querySelector('footer').getBoundingClientRect().bottom, 500);
+    dialog.querySelector('[aria-label="Close style preview"]').click();
+    await waitFor(() => !dialog.open
+      && doc.activeElement.getAttribute('aria-label') === 'Try styles for Hero');
+    assert.equal(doc.activeElement.getAttribute('aria-label'), 'Try styles for Hero');
+    assert.isTrue(doc.querySelector('#save').disabled);
+  });
+
   it('switches block preview width and reloads failed examples without reusing a stale frame', async () => {
     frame.contentWindow.blocks[0].exampleUrl = new URL('./studio-preview.html', import.meta.url).href;
     doc.querySelector('#block-refresh').click();

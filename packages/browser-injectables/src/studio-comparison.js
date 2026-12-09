@@ -238,7 +238,6 @@ export function createContentComparison(studio, reviewFile) {
   const title = document.createElement('h2');
   title.className = 'sr-only';
   title.textContent = 'Content comparison';
-  region.setAttribute('aria-label', 'Content comparison');
   const closeButton = iconButton('close', 'Back to preview');
   const edit = document.createElement('button');
   edit.type = 'button';
@@ -270,7 +269,10 @@ export function createContentComparison(studio, reviewFile) {
   context.append(pathname, notice);
   const actions = document.createElement('div');
   actions.className = 'comparison-actions';
-  actions.append(closeButton, edit, restore);
+  const codeTools = document.createElement('div');
+  codeTools.className = 'comparison-code-tools';
+  codeTools.hidden = true;
+  actions.append(codeTools, closeButton, edit, restore);
   header.append(title, context, actions);
   const basisLabel = document.createElement('label');
   basisLabel.className = 'comparison-basis';
@@ -331,6 +333,7 @@ export function createContentComparison(studio, reviewFile) {
   let generation = 0;
   let activeFile;
   let codeFile;
+  let codeView;
   let opener;
   let changes = [];
   let selected = 0;
@@ -368,6 +371,9 @@ export function createContentComparison(studio, reviewFile) {
     generation += 1;
     activeFile = null;
     codeFile = null;
+    codeView = null;
+    codeTools.hidden = true;
+    codeTools.replaceChildren();
     columns.classList.remove('code-review-container');
     restoreModel = null;
     restore.hidden = true;
@@ -449,8 +455,12 @@ export function createContentComparison(studio, reviewFile) {
   };
   const show = async (file, focus = true) => {
     codeFile = null;
+    codeView = null;
+    codeTools.hidden = true;
+    codeTools.replaceChildren();
     columns.classList.remove('code-review-container');
     title.textContent = 'Content comparison';
+    region.setAttribute('aria-label', 'Content comparison');
     generation += 1;
     const current = generation;
     restoreModel = null;
@@ -605,20 +615,32 @@ export function createContentComparison(studio, reviewFile) {
     updateDraft();
     columns.replaceChildren(status(text));
   };
-  const showCode = (file, view) => {
+  const showCode = (file, view, tools) => {
     empty();
     codeFile = file;
+    codeView = view;
     pathname.textContent = file;
     title.textContent = 'Code comparison';
     region.setAttribute('aria-label', 'Code comparison');
     pane.setAttribute('aria-label', 'Code comparison');
+    if (tools) {
+      codeTools.replaceChildren(tools);
+      codeTools.hidden = false;
+    }
     columns.classList.add('code-review-container');
     columns.replaceChildren(view);
     document.querySelector('.view-switch [data-view="preview"]')?.click();
     if (window.matchMedia('(max-width: 760px)').matches) {
       pane.scrollIntoView({ block: 'start', behavior: 'instant' });
     }
+    return closeButton;
   };
+  region.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !event.defaultPrevented && codeView?.open) {
+      event.preventDefault();
+      codeView.close();
+    }
+  });
   restore.addEventListener('click', async () => {
     if (!restoreModel || restoring || studio.dirty || studio.busy) {
       return;

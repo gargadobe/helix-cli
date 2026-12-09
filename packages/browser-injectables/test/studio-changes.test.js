@@ -166,7 +166,9 @@ describe('Studio Changes panel', () => {
     assert.exists(panel.querySelector('.comparison-columns #changes-diff'));
     assert.equal(panel.querySelectorAll('.code-versions > section').length, 2);
     assert.equal(mutations.length, 0);
-    const dropdown = panel.querySelector('#changes-diff .changes-editor');
+    const dropdown = panel.querySelector('.comparison-header .changes-editor');
+    assert.isNull(panel.querySelector('#changes-diff button'));
+    assert.equal(panel.querySelector('.content-comparison').getAttribute('aria-label'), 'Code comparison');
     assert.equal(dropdown.querySelector('summary').getAttribute('aria-disabled'), 'false');
     dropdown.querySelector('summary').click();
     await waitFor(() => dropdown.querySelectorAll('a').length === 3);
@@ -182,6 +184,10 @@ describe('Studio Changes panel', () => {
     assert.equal(message.value, 'Keep this commit draft');
     assert.equal(panel.querySelector('[data-change-path="scripts/app.js"]').getAttribute('aria-current'), 'true');
     assert.isFalse(panel.querySelector('[data-publish="code"]').disabled);
+    dropdown.querySelector('summary').dispatchEvent(new window.KeyboardEvent('keydown', {
+      key: 'Escape', bubbles: true, cancelable: true,
+    }));
+    await waitFor(() => !panel.querySelector('#changes-diff')?.open);
   });
 
   it('disables local editors for deleted files and clears a disappeared selection on refresh', async () => {
@@ -190,7 +196,7 @@ describe('Studio Changes panel', () => {
     panel.querySelector('#changes-tab-code').click();
     panel.querySelector('[data-change-path="scripts/app.js"]').click();
     await waitFor(() => panel.querySelector('#changes-diff h3'));
-    const dropdown = panel.querySelector('#changes-diff .changes-editor');
+    const dropdown = panel.querySelector('.comparison-header .changes-editor');
     assert.equal(dropdown.querySelector('summary').getAttribute('aria-disabled'), 'true');
     assert.include(dropdown.querySelector('summary').title, 'Deleted');
     dropdown.querySelector('summary').click();
@@ -211,7 +217,7 @@ describe('Studio Changes panel', () => {
     studio.mutate = async () => {
       throw new Error('This file is not in the current code change set.');
     };
-    const dropdown = panel.querySelector('#changes-diff .changes-editor');
+    const dropdown = panel.querySelector('.comparison-header .changes-editor');
     dropdown.querySelector('summary').click();
     await waitFor(() => dropdown.textContent.includes('not in the current code change set'));
     assert.equal(dropdown.querySelectorAll('a').length, 0);
@@ -423,14 +429,18 @@ describe('Studio Changes panel', () => {
     assert.isTrue(dialog.open);
     assert.include(dialog.textContent, '<script>Never execute</script>');
     assert.isNull(dialog.querySelector('script'));
-    dialog.querySelector('button').click();
+    dialog.dispatchEvent(new window.KeyboardEvent('keydown', {
+      key: 'Escape', bubbles: true, cancelable: true,
+    }));
     await waitFor(() => dialog.hidden);
     studio.request = async () => {
       throw Error('Comparison unavailable');
     };
     panel.querySelector('#changes-code .change-files button').click();
     await waitFor(() => dialog.textContent.includes('Comparison unavailable'));
-    dialog.querySelector('button').click();
+    dialog.dispatchEvent(new window.KeyboardEvent('keydown', {
+      key: 'Escape', bubbles: true, cancelable: true,
+    }));
     await waitFor(() => dialog.hidden);
   });
 
