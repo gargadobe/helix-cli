@@ -114,6 +114,34 @@ describe('Local content Studio', () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
+  it('stores uploaded raster images next to their page using DA media names', async () => {
+    await start();
+    await session();
+    await fs.mkdir(path.join(root, 'content/blog'));
+    await fs.writeFile(path.join(root, 'content/blog/post.html'), original);
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('pixels')]);
+    const first = await mutate('/media', 'POST', { page: '/blog/post', data: png.toString('base64') });
+    assert.equal(first.status, 201);
+    assert.match(first.body.src, /^\.\/media_[0-9a-f]{40}\.png$/);
+    const stored = path.join(root, 'content/blog', first.body.src.slice(2));
+    assert.deepEqual(await fs.readFile(stored), png);
+    const again = await mutate('/media', 'POST', { page: '/blog/post', data: png.toString('base64') });
+    assert.deepEqual(again.body, first.body);
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+    assert.match((await mutate('/media', 'POST', { page: '/', data: jpeg.toString('base64') })).body.src, /\.jpg$/);
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+    assert.equal((await mutate('/media', 'POST', { page: '/', data: svg.toString('base64') })).status, 415);
+    assert.equal((await mutate('/media', 'POST', { page: '/', data: 'not base64!' })).status, 400);
+    assert.equal((await mutate('/media', 'POST', { page: '/missing', data: png.toString('base64') })).status, 404);
+    assert.equal((await mutate('/media', 'POST', { page: '/../x', data: png.toString('base64') })).status, 400);
+    const anonymous = await fetch(`${base}/media`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ page: '/', data: png.toString('base64') }),
+    });
+    assert.equal(anonymous.status, 401);
+  });
+
   it('reports the current disk revision of a page so agent edits reach the editor immediately', async () => {
     await start();
     const { body } = await read();

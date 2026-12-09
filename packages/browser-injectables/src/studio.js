@@ -23,6 +23,7 @@ import { initSites } from './studio-sites.js';
 import { initDeveloper } from './studio-developer.js';
 import { initEds } from './studio-eds.js';
 import { initReset } from './studio-reset.js';
+import { initImages } from './studio-images.js';
 
 const route = '/.aem/cli/studio';
 const authoringStyles = new URL('./studio.css', import.meta.url).href;
@@ -187,9 +188,58 @@ function refreshPreview() {
   emit('preview-refreshed');
 }
 
+// The editor document lives at the Studio URL, so media addresses are resolved against the
+// page for display. Saving maps them back to exactly what the page file contained.
+const mediaSources = new Map();
+let mediaBase = window.location.origin;
+
+function resolveMedia(value) {
+  try {
+    const url = new URL(value, mediaBase);
+    return url.origin === window.location.origin ? `${url.pathname}${url.search}${url.hash}` : url.href;
+  } catch {
+    return value;
+  }
+}
+
+function mapMedia(root, convert) {
+  for (const media of root.querySelectorAll('[src], [srcset]')) {
+    if (media.hasAttribute('src')) {
+      const value = media.getAttribute('src');
+      const mapped = convert(value);
+      if (mapped !== value) {
+        media.setAttribute('src', mapped);
+      }
+    }
+    if (media.hasAttribute('srcset')) {
+      let changed = false;
+      const candidates = media.getAttribute('srcset').split(',').map((candidate) => {
+        const [url, ...descriptor] = candidate.trim().split(/\s+/);
+        const mapped = convert(url);
+        changed ||= mapped !== url;
+        return [mapped, ...descriptor].join(' ');
+      });
+      if (changed) {
+        media.setAttribute('srcset', candidates.join(', '));
+      }
+    }
+  }
+}
+
+function displayMedia(root) {
+  mapMedia(root, (value) => {
+    const shown = resolveMedia(value);
+    if (shown !== value && !mediaSources.has(shown)) {
+      mediaSources.set(shown, value);
+    }
+    return shown;
+  });
+}
+
 function cleanHtml() {
   const copy = editable.cloneNode(true);
   copy.querySelectorAll(`[${MARK}]`).forEach((element) => element.removeAttribute(MARK));
+  mapMedia(copy, (value) => mediaSources.get(value) ?? value);
   return copy.innerHTML;
 }
 
@@ -293,6 +343,7 @@ function updateFormatting() {
 }
 
 function changed() {
+  displayMedia(editable);
   remember();
   markDirty();
   clearTimeout(changeTimer);
@@ -392,7 +443,8 @@ async function save() {
     if (fullDocument) {
       html = `${source.doctype ? '<!doctype html>\n' : ''}${copy.documentElement.outerHTML}`;
     } else if (bodyWrapper) {
-      html = `<body>${html}</body>\n`;
+      // Text after </body> is parsed into the body; trim it so repeated saves stay stable.
+      html = `<body>${html.trimEnd()}</body>\n`;
     }
     const saved = await mutate(`${route}/page?path=${encodeURIComponent(pagePath)}`, 'PUT', { html, revision });
     source = copy;
@@ -443,26 +495,9 @@ async function load(pathname, { force = false } = {}) {
     const model = await request(`${route}/page?path=${encodeURIComponent(pathname)}`);
     const parsed = new DOMParser().parseFromString(model.html, 'text/html');
     const content = parsed.querySelector('main') || parsed.body;
-    // srcdoc inherits the Studio URL. Resolve media without relaxing the base-uri CSP.
-    const resolveMedia = (value) => {
-      try {
-        const url = new URL(value, new URL(pathname, window.location.origin));
-        return url.origin === window.location.origin ? `${url.pathname}${url.search}${url.hash}` : url.href;
-      } catch {
-        return value;
-      }
-    };
-    for (const media of content.querySelectorAll('[src], [srcset]')) {
-      if (media.hasAttribute('src')) {
-        media.setAttribute('src', resolveMedia(media.getAttribute('src')));
-      }
-      if (media.hasAttribute('srcset')) {
-        media.setAttribute('srcset', media.getAttribute('srcset').split(',').map((candidate) => {
-          const [url, ...descriptor] = candidate.trim().split(/\s+/);
-          return [resolveMedia(url), ...descriptor].join(' ');
-        }).join(', '));
-      }
-    }
+    mediaSources.clear();
+    mediaBase = new URL(pathname, window.location.origin).href;
+    displayMedia(content);
     source = parsed;
     fullDocument = /<!doctype|<html[\s>]/i.test(model.html);
     bodyWrapper = /^\s*<body[\s>]/i.test(model.html);
@@ -520,9 +555,14 @@ async function load(pathname, { force = false } = {}) {
           clearTimeout(changeTimer);
           changeTimer = setTimeout(() => emit('change'), 250);
         });
-        // Paste text, not executable HTML or editor-specific markup.
+        // Paste text, not executable HTML or editor-specific markup. Image files are uploaded.
         editable.addEventListener('paste', (event) => {
           event.preventDefault();
+          const images = [...event.clipboardData.files].filter((file) => file.type.startsWith('image/'));
+          if (images.length) {
+            emit('image-files', { files: images });
+            return;
+          }
           const text = event.clipboardData.getData('text/plain');
           const selection = documentFrame.contentWindow.getSelection();
           if (!selection.rangeCount) {
@@ -538,7 +578,18 @@ async function load(pathname, { force = false } = {}) {
           selection.addRange(range);
           editable.dispatchEvent(new Event('input'));
         });
-        editable.addEventListener('drop', (event) => event.preventDefault());
+        editable.addEventListener('dragover', (event) => {
+          if ([...event.dataTransfer.items].some((item) => item.kind === 'file')) {
+            event.preventDefault();
+          }
+        });
+        editable.addEventListener('drop', (event) => {
+          event.preventDefault();
+          const images = [...event.dataTransfer.files].filter((file) => file.type.startsWith('image/'));
+          if (images.length) {
+            emit('image-files', { files: images, x: event.clientX, y: event.clientY });
+          }
+        });
         editable.addEventListener('click', (event) => {
           if (event.target.closest('a')) {
             event.preventDefault();
@@ -797,6 +848,7 @@ const studio = {
     }
   },
   confirm: dialog.confirm,
+  prompt: dialog.prompt,
   open: load,
   emit,
   on: (type, listener) => events.addEventListener(type, (event) => listener(event.detail)),
@@ -824,6 +876,7 @@ async function startStudio() {
   initAgentWorkspace(studio);
   initPages(studio);
   initOutline(studio);
+  initImages(studio);
   initBlockPicker(studio);
   clear({ welcome: false });
   const session = await request(`${route}/session`);

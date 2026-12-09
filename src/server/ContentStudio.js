@@ -41,6 +41,30 @@ function fail(status, message) {
 
 const DRAW_NAME = /^[a-z0-9]+(-[a-z0-9]+){0,7}$/;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const MEDIA_LIMIT = 10 * 1024 * 1024;
+
+/**
+ * Detects a supported raster image from its leading bytes, never from a declared type.
+ */
+export function imageType(data) {
+  if (data.subarray(0, 8).equals(PNG_SIGNATURE)) {
+    return 'png';
+  }
+  if (data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) {
+    return 'jpg';
+  }
+  const ascii = data.subarray(0, 12).toString('latin1');
+  if (/^GIF8[79]a/.test(ascii)) {
+    return 'gif';
+  }
+  if (ascii.startsWith('RIFF') && ascii.slice(8, 12) === 'WEBP') {
+    return 'webp';
+  }
+  if (ascii.slice(4, 8) === 'ftyp' && ['avif', 'avis'].includes(ascii.slice(8, 12))) {
+    return 'avif';
+  }
+  return null;
+}
 
 /**
  * Describes the author's selected block or section for the agent. Values come from the
@@ -62,7 +86,7 @@ export function describeSelection(selection) {
   return ` The author has selected ${target}${text ? ` (it begins: "${text}")` : ''}. Apply requests about "this", "the selection" or "this section" to that content.`;
 }
 
-const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-block-thumbnails.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-draw.js', 'studio-markdown.js', 'studio-dialog.js', 'studio-changes.js', 'studio-eds.js', 'studio-reset.js', 'studio-comparison.js', 'studio-sites.js', 'studio-sites.css', 'studio-developer.js', 'studio-developer-checks.js', 'studio-developer.css', 'studio-playground-runtime.js', 'studio.css'];
+const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-block-thumbnails.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-draw.js', 'studio-markdown.js', 'studio-dialog.js', 'studio-changes.js', 'studio-eds.js', 'studio-reset.js', 'studio-images.js', 'studio-comparison.js', 'studio-sites.js', 'studio-sites.css', 'studio-developer.js', 'studio-developer-checks.js', 'studio-developer.css', 'studio-playground-runtime.js', 'studio.css'];
 
 const SHELL_HEAD = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -206,6 +230,8 @@ const SHELL = `${SHELL_HEAD}
 <span class="divider"></span>
 <button type="button" class="icon-button" data-command="createLink" data-icon="link" data-tip="Add link" aria-label="Add link"></button>
 <button type="button" class="icon-button" data-command="unlink" data-icon="unlink" data-tip="Remove link" aria-label="Remove link"></button>
+<span class="divider"></span>
+<button type="button" id="insert-image" class="icon-button" data-idle data-edit data-icon="image" data-tip="Insert image (or paste or drop one)" aria-label="Insert image"></button>
 <span class="divider"></span>
 <button type="button" class="icon-button" data-command="removeFormat" data-icon="eraser" data-tip="Clear formatting" aria-label="Clear formatting"></button></div>
 <iframe id="document" title="Editable authoring document" sandbox="allow-same-origin allow-scripts"></iframe>
@@ -480,6 +506,44 @@ export default class ContentStudio {
     return { path: pagePath, revision: revisionOf(html) };
   }
 
+  /**
+   * Stores an uploaded image next to its page as ./media_<hash>.<ext>, the naming DA uses for
+   * pulled content. Only raster formats are accepted; SVG can carry active content.
+   */
+  async uploadMedia(body) {
+    const data = typeof body?.data === 'string' && body.data.length <= MEDIA_LIMIT * 1.4
+      && /^[A-Za-z0-9+/]+={0,2}$/.test(body.data) ? Buffer.from(body.data, 'base64') : null;
+    if (!data?.length) {
+      fail(400, 'Attach an image file.');
+    }
+    if (data.length > MEDIA_LIMIT) {
+      fail(413, 'Images must be 10 MB or smaller.');
+    }
+    const extension = imageType(data);
+    if (!extension) {
+      fail(415, 'Use a PNG, JPEG, GIF, WebP or AVIF image.');
+    }
+    const page = await this.resolvePage(body.page);
+    const name = `media_${crypto.createHash('sha256').update(data).digest('hex').slice(0, 40)}.${extension}`;
+    const file = path.join(path.dirname(page), name);
+    try {
+      if ((await lstat(file)).isFile()) {
+        return { src: `./${name}` };
+      }
+      fail(409, 'A non-image file already uses this media name.');
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        throw error;
+      }
+    }
+    await writeFile(file, data, { flag: 'wx' }).catch((error) => {
+      if (error.code !== 'EEXIST') {
+        throw error;
+      }
+    });
+    return { src: `./${name}` };
+  }
+
   async remove(pagePath, body) {
     if (typeof body?.revision !== 'string') {
       fail(400, 'The current page revision is required.');
@@ -686,6 +750,9 @@ export default class ContentStudio {
     }));
     router.delete('/page', mutation, json, asyncHandler(async (req, res) => {
       res.json(await this.remove(req.query.path, req.body));
+    }));
+    router.post('/media', mutation, express.json({ limit: '15mb' }), asyncHandler(async (req, res) => {
+      res.status(201).json(await this.uploadMedia(req.body));
     }));
     router.get('/blocks', asyncHandler(async (req, res) => {
       const result = await this.blocks.list(req.query.source);
