@@ -114,6 +114,18 @@ describe('Local content Studio', () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
+  it('reports the current disk revision of a page so agent edits reach the editor immediately', async () => {
+    await start();
+    const { body } = await read();
+    const first = await (await fetch(`${base}/page/revision?path=/`)).json();
+    assert.deepEqual(first, { revision: body.revision });
+    await fs.writeFile(path.join(root, 'content/index.html'), '<main>Congratulations</main>');
+    const next = await (await fetch(`${base}/page/revision?path=/`)).json();
+    assert.notEqual(next.revision, body.revision);
+    assert.equal(next.revision, (await read()).body.revision);
+    assert.equal((await fetch(`${base}/page/revision?path=/missing`)).status, 404);
+  });
+
   it('leaves existing routes untouched when disabled', async () => {
     await start(false);
     assert.equal(await (await fetch(base)).text(), 'normal proxy');

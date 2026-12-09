@@ -209,6 +209,43 @@ export function initAgentWorkspace(studio) {
   let selection = null;
   let includeSelection = true;
   let current = null;
+  let pageSync = Promise.resolve();
+  let pageSyncQueued = false;
+
+  // Reloads the open page as soon as the agent changes it on disk, rather than at turn end.
+  const reloadChangedPage = async () => {
+    const page = studio.pagePath;
+    const { revision } = studio;
+    if (!page || studio.dirty || studio.busy) {
+      return;
+    }
+    let latest;
+    try {
+      latest = await studio.request(`${studio.route}/page/revision?path=${encodeURIComponent(page)}`);
+    } catch {
+      // The file may be mid-write or removed; the turn-end reload reports problems.
+      return;
+    }
+    if (latest.revision === revision || studio.pagePath !== page || studio.revision !== revision
+      || studio.dirty || studio.busy) {
+      return;
+    }
+    const view = studio.editor?.ownerDocument.defaultView;
+    const scroll = view ? [view.scrollX, view.scrollY] : null;
+    if (await studio.open(page, { force: true }) && scroll) {
+      studio.editor?.ownerDocument.defaultView.scrollTo(...scroll);
+    }
+  };
+  const syncOpenPage = () => {
+    if (!pageSyncQueued) {
+      pageSyncQueued = true;
+      pageSync = pageSync.then(() => {
+        pageSyncQueued = false;
+        return reloadChangedPage();
+      });
+    }
+    return pageSync;
+  };
   const names = new Map();
   const keyed = new Map();
 
@@ -588,8 +625,10 @@ export function initAgentWorkspace(studio) {
       if (studio.dirty) {
         studio.message('Agent finished. Your unsaved edits are preserved; review the disk changes before reloading.', true);
       } else if (studio.pagePath && !studio.busy) {
-        await studio.open(studio.pagePath);
+        await syncOpenPage();
       }
+    } else if (state === 'working') {
+      syncOpenPage();
     }
     if (reviews.length && expected === epoch) {
       // eslint-disable-next-line no-use-before-define

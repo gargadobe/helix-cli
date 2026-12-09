@@ -557,6 +557,9 @@ export default class ContentStudio {
     router.get('/page', asyncHandler(async (req, res) => {
       res.json(await this.read(req.query.path));
     }));
+    router.get('/page/revision', asyncHandler(async (req, res) => {
+      res.json({ revision: (await this.read(req.query.path)).revision });
+    }));
     router.put('/page', mutation, json, asyncHandler(async (req, res) => {
       res.json(await this.save(req.query.path, req.body));
     }));
