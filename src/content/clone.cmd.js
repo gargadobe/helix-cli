@@ -234,5 +234,8 @@ export default class CloneCommand {
 
     log.info(`\nDone. ${downloaded.length} file(s) downloaded${errors > 0 ? `, ${errors} error(s)` : ''}.`);
     log.info(`Content saved to ./${CONTENT_DIR}/`);
+    return {
+      org, site, downloaded: downloaded.length, errors,
+    };
   }
 }

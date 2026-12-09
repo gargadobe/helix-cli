@@ -346,6 +346,47 @@ export async function readImportedContent(directory, file) {
   return null;
 }
 
+/**
+ * Fetches the current published version of a local page from the import source.
+ * Returns undefined without an import source and null when the page is gone.
+ */
+export async function fetchImportedPage(directory, file) {
+  const manifest = await readSiteManifest(directory);
+  if (!manifest) {
+    return undefined;
+  }
+  try {
+    return authoringHtml(
+      await siteReader(manifest.source)(`/${file.slice(0, -5)}.plain.html`, HTML_LIMIT),
+      new URL(file, manifest.source).href,
+    );
+  } catch (error) {
+    if (error.status === 404) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Records page hashes as the imported baseline. A null hash forgets the page.
+ */
+export async function recordImportedPages(directory, hashes) {
+  const manifest = await readSiteManifest(directory);
+  if (!manifest) {
+    return;
+  }
+  const files = { ...manifest.files };
+  for (const [file, hash] of Object.entries(hashes)) {
+    if (hash) {
+      files[file] = hash;
+    } else {
+      delete files[file];
+    }
+  }
+  await saveSiteManifest(directory, { ...manifest, files });
+}
+
 export async function readImportBaseline(directory, candidates) {
   const manifest = await readSiteManifest(directory);
   if (!manifest || manifest.files) {

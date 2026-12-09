@@ -877,6 +877,14 @@ iframe { width: 100%; height: 100%; border: 0; background: var(--gray-25); }
 .dialog-field[hidden] { display: none; }
 .dialog-field input { width: 100%; font-weight: 400; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-sm); margin-top: var(--space-xl); }
+.reset-dialog { width: min(480px, calc(100% - 32px)); }
+.reset-options { display: flex; flex-direction: column; gap: var(--space-sm); margin-top: var(--space-lg); }
+.reset-option { display: flex; align-items: flex-start; justify-content: flex-start; gap: var(--space-md); width: 100%; height: auto; padding: var(--space-md); border: 1px solid var(--gray-200); border-radius: var(--radius-card); background: var(--gray-25); color: var(--gray-800); text-align: left; }
+.reset-option:hover:not(:disabled), .reset-option:focus-visible { border-color: var(--negative); background: var(--negative-subtle); }
+.reset-option > svg.icon { flex: none; width: 20px; height: 20px; margin-top: 1px; color: var(--negative); }
+.reset-option > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.reset-option strong { font-size: 14px; font-weight: 650; }
+.reset-option span span { font-size: 13px; font-weight: 400; line-height: 1.4; color: var(--gray-700); }
 .handoff-dialog { width: min(560px, calc(100% - 32px)); }
 .handoff-head { display: flex; align-items: center; gap: var(--space-md); margin-bottom: var(--space-md); }
 .studio-dialog.handoff-dialog h2 { margin: 0; }

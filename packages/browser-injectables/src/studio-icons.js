@@ -30,6 +30,7 @@ const PATHS = {
   redo: 'M13 5l3.5 3.5L13 12 M16.5 8.5h-8a4.5 4.5 0 0 0 0 9h3',
   eraser: 'M3 12l7-9l7 5l-7 9H7z M7 7l7 5 M10 17h8',
   refresh: 'M16 10a6 6 0 1 1-1.76-4.24 M16 3.5v3h-3',
+  reset: 'M4 10a6 6 0 1 0 1.76-4.24 M4 3.5v3h3',
   save: 'M4 3.5h9.5l2.5 2.5v10.5H4z M7 3.5v4h6v-4 M7 16.5v-5h6v5',
   bold: 'M6 4h5a3 3 0 0 1 0 6H6z M6 10h6a3 3 0 0 1 0 6H6z',
   italic: 'M9 4h6 M5 16h6 M12 4L8 16',

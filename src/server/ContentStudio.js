@@ -29,6 +29,7 @@ import StudioSites from './StudioSites.js';
 import StudioEds from './StudioEds.js';
 import StudioDeveloper from './StudioDeveloper.js';
 import StudioBlockWorkbench from './StudioBlockWorkbench.js';
+import StudioReset from './StudioReset.js';
 
 const ROUTE = '/.aem/cli/studio';
 const ASSETS = fileURLToPath(new URL('../../packages/browser-injectables/src/', import.meta.url));
@@ -61,7 +62,7 @@ export function describeSelection(selection) {
   return ` The author has selected ${target}${text ? ` (it begins: "${text}")` : ''}. Apply requests about "this", "the selection" or "this section" to that content.`;
 }
 
-const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-block-thumbnails.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-draw.js', 'studio-markdown.js', 'studio-dialog.js', 'studio-changes.js', 'studio-eds.js', 'studio-comparison.js', 'studio-sites.js', 'studio-sites.css', 'studio-developer.js', 'studio-developer-checks.js', 'studio-developer.css', 'studio-playground-runtime.js', 'studio.css'];
+const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-block-thumbnails.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-draw.js', 'studio-markdown.js', 'studio-dialog.js', 'studio-changes.js', 'studio-eds.js', 'studio-reset.js', 'studio-comparison.js', 'studio-sites.js', 'studio-sites.css', 'studio-developer.js', 'studio-developer-checks.js', 'studio-developer.css', 'studio-playground-runtime.js', 'studio.css'];
 
 const SHELL_HEAD = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -94,6 +95,7 @@ const SHELL = `${SHELL_HEAD}
 <button id="undo" type="button" class="icon-button" data-icon="undo" data-tip="Undo" aria-label="Undo" disabled></button>
 <button id="redo" type="button" class="icon-button" data-icon="redo" data-tip="Redo (Ctrl Y / ⌘ Shift Z)" aria-label="Redo" disabled></button>
 <button id="reload" type="button" class="icon-button" data-icon="refresh" data-tip="Reload from disk" aria-label="Reload from disk"></button>
+<button id="reset-remote" type="button" class="icon-button" data-idle data-icon="reset" data-tip="Reset to remote" aria-label="Reset to remote" aria-haspopup="dialog"></button>
 <button id="save" type="button" class="primary" data-icon="save" data-tip="Save locally (Ctrl / ⌘ S)" aria-label="Save" disabled>Save</button>
 <div id="page-delivery"></div>
 </div></header>
@@ -239,6 +241,7 @@ export default class ContentStudio {
     this.pages = new StudioPages(project);
     this.changes = new StudioChanges(project, this.pages);
     this.eds = new StudioEds(project, this.changes);
+    this.reset = new StudioReset(project, this.changes);
     this.agent = new StudioAgentBridge(project.directory);
     // Blocks the agent is building from a sketch, awaiting the author's accept or discard.
     this.drafts = new Set();
@@ -615,6 +618,15 @@ export default class ContentStudio {
     }));
     router.post('/changes/publish/:target', mutation, json, asyncHandler(async (req, res) => {
       res.json(await this.changes.publish(req.params.target, req.body));
+    }));
+    router.post('/reset/:target', mutation, json, asyncHandler(async (req, res) => {
+      if (this.agent.snapshot().state === 'working') {
+        fail(409, 'The AI assistant is still working. Stop it or wait for it to finish before resetting.');
+      }
+      if (req.body?.confirm !== true) {
+        fail(400, 'Confirm the reset to discard local changes.');
+      }
+      res.json(await this.reset.run(req.params.target));
     }));
     router.post('/agent/state', mutation, json, (req, res) => {
       const after = Number.isSafeInteger(req.body?.after) ? req.body.after : 0;

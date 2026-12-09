@@ -22,6 +22,7 @@ import { initChanges } from './studio-changes.js';
 import { initSites } from './studio-sites.js';
 import { initDeveloper } from './studio-developer.js';
 import { initEds } from './studio-eds.js';
+import { initReset } from './studio-reset.js';
 
 const route = '/.aem/cli/studio';
 const authoringStyles = new URL('./studio.css', import.meta.url).href;
@@ -818,6 +819,7 @@ async function startStudio() {
   }
   initChrome();
   initEds(studio);
+  initReset(studio);
   initChanges(studio);
   initAgentWorkspace(studio);
   initPages(studio);
