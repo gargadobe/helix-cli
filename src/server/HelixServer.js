@@ -684,9 +684,13 @@ export class HelixServer extends BaseServer {
     }
     await super.setupApp();
     if (this._enableStudio) {
-      const studio = new ContentStudio(this._project, this);
+      const launcher = this._enableStudio === 'launcher';
+      const studio = new ContentStudio(this._project, this, { launcher });
       studio.setup(this.app);
       this.log.info('Local content Studio: /.aem/cli/studio?path=/');
+      if (launcher) {
+        return;
+      }
     }
     if (this._enableLiveReload) {
       this._liveReload = new LiveReload(this.log);

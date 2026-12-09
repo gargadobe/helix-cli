@@ -59,13 +59,23 @@ export function describeSelection(selection) {
 
 const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-block-thumbnails.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-markdown.js', 'studio-dialog.js', 'studio-changes.js', 'studio-eds.js', 'studio-comparison.js', 'studio-sites.js', 'studio-sites.css', 'studio-developer.js', 'studio-developer-checks.js', 'studio-developer.css', 'studio-playground-runtime.js', 'studio.css'];
 
-const SHELL = `<!doctype html>
+const SHELL_HEAD = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AEM Studio</title>
 <link rel="stylesheet" href="${ROUTE}/studio.css">
 <link rel="stylesheet" href="${ROUTE}/studio-sites.css">
-<script type="module" src="${ROUTE}/studio.js"></script></head>
+<script type="module" src="${ROUTE}/studio.js"></script></head>`;
+
+const LAUNCHER = `${SHELL_HEAD}
+<body class="studio" data-studio-launcher>
+<header class="topbar"><strong>AEM Studio</strong></header>
+<main class="welcome"><h1>Start with a local site</h1>
+<p>Open an existing AEM project or create a new one when you're ready.</p>
+<div><button type="button" class="primary" id="workspace-switcher" aria-haspopup="dialog" aria-controls="sites-dashboard">Local sites</button></div>
+<p id="status" role="status" hidden></p></main></body></html>`;
+
+const SHELL = `${SHELL_HEAD}
 <body class="studio"><a class="skip-link" href="#studio-workspace">Skip to workspace</a><header class="topbar">
 <div class="brand"><span class="mark" data-icon="studio" aria-hidden="true"></span><strong>AEM Studio</strong></div>
 <button type="button" class="project-context" id="workspace-switcher" aria-haspopup="dialog" aria-controls="sites-dashboard" aria-label="Open local sites dashboard"><strong id="project-name">Local project</strong><span>Local workspace</span><span class="workspace-chevron" data-icon="chevron-right" aria-hidden="true"></span></button>
@@ -208,17 +218,22 @@ const SHELL = `<!doctype html>
 <span class="workspace-status-help">Local first · Publish deliberately</span></footer></body></html>`;
 
 export default class ContentStudio {
-  constructor(project, server) {
+  constructor(project, server, { launcher = false } = {}) {
     this.project = project;
     this.server = server;
     this.token = crypto.randomBytes(32).toString('hex');
+    this.launcher = launcher;
+    this.sites = new StudioSites(project, server, { launcher });
+    this.server.once?.('stopping', () => this.sites.close());
+    if (launcher) {
+      return;
+    }
     this.pending = new Map();
     this.blocks = new StudioBlocks(project);
     this.pages = new StudioPages(project);
     this.changes = new StudioChanges(project, this.pages);
     this.eds = new StudioEds(project, this.changes);
     this.agent = new StudioAgentBridge(project.directory);
-    this.sites = new StudioSites(project, server);
     this.developer = new StudioDeveloper(project, this.pages);
     this.workbench = new StudioBlockWorkbench(project, { blocks: this.blocks, pages: this.pages });
     this.server.once?.('started', () => {
@@ -227,7 +242,6 @@ export default class ContentStudio {
     this.server.once?.('stopping', () => {
       this.agent.close();
       this.changes.auth.cancel();
-      this.sites.close();
       this.workbench.close();
     });
   }
@@ -390,6 +404,10 @@ export default class ContentStudio {
       }
     });
     router.get('/', (req, res) => {
+      if (this.launcher) {
+        res.type('html').send(LAUNCHER);
+        return;
+      }
       const policy = res.get('Content-Security-Policy').replace(
         "frame-src 'self';",
         "frame-src 'self' https://main--aem-block-collection--adobe.aem.page https://gargadobe.github.io;",
@@ -401,16 +419,10 @@ export default class ContentStudio {
     }
     router.get('/session', (req, res) => res.json({
       token: this.token,
-      project: {
+      project: this.launcher ? null : {
         id: this.sites.id,
         name: path.basename(this.project.directory),
       },
-    }));
-    router.get('/agents', asyncHandler(async (req, res) => {
-      res.json({ agents: await discoverAgents() });
-    }));
-    router.get('/page', asyncHandler(async (req, res) => {
-      res.json(await this.read(req.query.path));
     }));
     const mutation = (req, res, next) => {
       if (req.get('x-aem-studio-token') !== this.token) {
@@ -421,12 +433,24 @@ export default class ContentStudio {
         next();
       }
     };
-    router.put('/page', mutation, express.json({ limit: '2mb' }), asyncHandler(async (req, res) => {
-      res.json(await this.save(req.query.path, req.body));
-    }));
     const json = express.json({ limit: '2mb' });
     router.get('/sites', asyncHandler(async (req, res) => {
       res.json(await this.sites.list());
+    }));
+    router.post('/sites/open', mutation, json, asyncHandler(async (req, res) => {
+      res.json(await this.sites.open(req.body));
+    }));
+    if (this.launcher) {
+      router.use((req, res) => res.status(404).json({ message: 'Open a local site first.' }));
+    }
+    router.get('/agents', asyncHandler(async (req, res) => {
+      res.json({ agents: await discoverAgents() });
+    }));
+    router.get('/page', asyncHandler(async (req, res) => {
+      res.json(await this.read(req.query.path));
+    }));
+    router.put('/page', mutation, json, asyncHandler(async (req, res) => {
+      res.json(await this.save(req.query.path, req.body));
     }));
     router.get('/developer/configuration', asyncHandler(async (req, res) => {
       res.json(await this.developer.configuration());
@@ -454,9 +478,6 @@ export default class ContentStudio {
     router.get('/developer/screenshots/:id/:kind.png', asyncHandler(async (req, res) => {
       const image = await this.workbench.image(req.params.id, req.params.kind);
       res.type(image.contentType).sendFile(image.path, { dotfiles: 'allow' });
-    }));
-    router.post('/sites/open', mutation, json, asyncHandler(async (req, res) => {
-      res.json(await this.sites.open(req.body));
     }));
     router.get('/changes', asyncHandler(async (req, res) => {
       res.json(await this.changes.status());

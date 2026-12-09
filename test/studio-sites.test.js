@@ -108,6 +108,23 @@ describe('Studio local site registry', () => {
     sinon.assert.calledWithExactly(child.kill, 'SIGTERM');
   });
 
+  it('lists projects from the launcher without registering the launch directory', async () => {
+    const launcher = new StudioSites({ directory: root }, manager.server, {
+      directory: manager.directory, launch, launcher: true,
+    });
+    try {
+      assert.deepEqual((await launcher.list()).sites, []);
+      await manager.registerCurrent();
+      const { sites } = await launcher.list();
+      assert.deepEqual(sites.map(({ id, current }) => ({ id, current })), [
+        { id: manager.id, current: false },
+      ]);
+      assert.deepEqual(await launcher.open({ id: manager.id }), { url, id: manager.id });
+    } finally {
+      launcher.close();
+    }
+  });
+
   it('never overwrites existing folders and rejects invalid paths or credential-bearing URLs', async () => {
     await assert.rejects(manager.open({ mode: 'create', directory: manager.project.directory }), { status: 409 });
     await assert.rejects(manager.open({ mode: 'existing', directory: 'relative/path' }), { status: 400 });

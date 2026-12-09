@@ -69,6 +69,8 @@ aem studio
 
 Or run `aem studio /path/to/my-site` without changing folders. The short command
 opens the browser, chooses an available local port and does not stop other servers.
+Run `aem studio` outside an AEM project to open **Local sites** without
+configuring a project first. Add an existing project or create one from there.
 `aem up --studio` remains supported with its existing server defaults.
 Studio keeps a configured EDS content origin
 for connected preview; projects with local content but no origin use local mode.
@@ -90,8 +92,7 @@ launched them; their files and registry entries remain available to reopen.
 Workspace, Outline and Content/Code changes share compact tree rows, hierarchy guides,
 icons and selection styling. Outline sections can collapse without editing content.
 
-If the directory is not an AEM/EDS project, the command explains how to open an
-existing project or create one. To create and immediately open a new project:
+To create and immediately open a new project from the terminal:
 
 ```bash
 aem studio --new          # creates ./my-aem-site

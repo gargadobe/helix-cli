@@ -108,18 +108,20 @@ export default class StudioSites {
   constructor(project, server, {
     directory = path.join(os.homedir(), '.aem', 'aem-studio'),
     launch = launchWorker,
+    launcher = false,
   } = {}) {
     this.project = project;
     this.server = server;
     this.directory = directory;
     this.launch = launch;
+    this.launcher = launcher;
     this.children = new Set();
     this.pending = null;
     this.closed = false;
   }
 
   get id() {
-    return identifier(this.project.directory);
+    return this.launcher ? null : identifier(this.project.directory);
   }
 
   async initialize() {
@@ -182,6 +184,10 @@ export default class StudioSites {
   }
 
   async registerCurrent() {
+    if (this.launcher) {
+      await this.initialize();
+      return null;
+    }
     if (!this.registration) {
       this.registration = (async () => {
         const source = this.project.proxyUrl

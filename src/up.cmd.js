@@ -34,6 +34,11 @@ export default class UpCommand extends AbstractServerCommand {
     return this;
   }
 
+  withStudioLauncherFallback(value) {
+    this._studioLauncherFallback = value;
+    return this;
+  }
+
   withNew(value) {
     this._new = value === false ? undefined : value;
     return this;
@@ -104,6 +109,7 @@ export default class UpCommand extends AbstractServerCommand {
   }
 
   async initStudio() {
+    this._launcher = false;
     if (this._importContent && (!this._studio || this._local || this._new !== undefined)) {
       throw Error('Use --import-content with --studio on an existing connected project, not with --local or --new.');
     }
@@ -132,6 +138,12 @@ export default class UpCommand extends AbstractServerCommand {
           .map((file) => fse.pathExists(path.join(this.directory, file))),
       );
       if (!runtime && !legacyRuntime && !(head && content)) {
+        if (this._studioLauncherFallback && !this._originalUrl && !this._importContent
+          && !this._htmlFolder) {
+          this._launcher = true;
+          this._local = true;
+          return;
+        }
         throw Error(`This is not an AEM/EDS project: ${this.directory}\n`
           + 'Run from an existing EDS project, or create one with:\n'
           + '  aem up --studio --new\n'
@@ -218,7 +230,7 @@ export default class UpCommand extends AbstractServerCommand {
   }
 
   async afterStart() {
-    if (!this._studio) {
+    if (!this._studio || this._launcher) {
       return;
     }
     const previous = this._project.proxyUrl;
@@ -236,13 +248,7 @@ export default class UpCommand extends AbstractServerCommand {
     }
   }
 
-  async init() {
-    await super.init();
-    await this.initStudio();
-    if (this._studio && !this._siteToken) {
-      this._siteToken = await getSiteTokenFromFile(this.directory);
-    }
-    // check for git repository
+  async checkGit() {
     try {
       const stat = await fse.lstat(path.resolve(this.directory, '.git'));
       if (stat.isFile()) {
@@ -265,6 +271,17 @@ export default class UpCommand extends AbstractServerCommand {
       }
       throw e;
     }
+  }
+
+  async init() {
+    await super.init();
+    await this.initStudio();
+    if (!this._launcher) {
+      if (this._studio && !this._siteToken) {
+        this._siteToken = await getSiteTokenFromFile(this.directory);
+      }
+      await this.checkGit();
+    }
 
     if (this._studio && !this._local && !this._originalUrl
       && !await GitUtils.getOrigin(this.directory)) {
@@ -279,7 +296,7 @@ export default class UpCommand extends AbstractServerCommand {
     // Select a default only when no port was explicitly configured.
     if (this._httpPort === undefined || this._httpPort === -1) {
       this._httpPort = 3000;
-      if (await GitUtils.isGitWorktree(this.directory)) {
+      if (!this._launcher && await GitUtils.isGitWorktree(this.directory)) {
         const branch = await GitUtils.getBranch(this.directory);
         this._httpPort = GitUtils.hashBranchToPort(branch);
         this.log.info(chalk`Git worktree detected. Using port {cyan ${this._httpPort}} for branch {cyan ${branch}}`);
@@ -289,7 +306,7 @@ export default class UpCommand extends AbstractServerCommand {
     // init dev default file params
     this._project = new HelixProject()
       .withCwd(this.directory)
-      .withLiveReload(this._liveReload)
+      .withLiveReload(!this._launcher && this._liveReload)
       .withForwardBrowserLogs(this._forwardBrowserLogs)
       .withLogger(this._logger)
       .withKill(this._kill)
@@ -300,7 +317,7 @@ export default class UpCommand extends AbstractServerCommand {
       .withHtmlFolder(this._htmlFolder)
       .withHtmlMount(this._htmlMount)
       .withPreferPlainHtml(this._preferPlainHtml)
-      .withStudio(this._studio)
+      .withStudio(this._launcher ? 'launcher' : this._studio)
       .withLocal(this._local);
 
     this.log.info(chalk`{yellow     ___    ________  ___                          __      __ v${pkgJson.version}}`);

@@ -161,7 +161,7 @@ export default function up({ studio = false } = {}) {
             describe: 'Existing EDS project folder (defaults to the current folder)',
             type: 'string',
           })
-          .example('$0 studio', 'Open the current project in Studio')
+          .example('$0 studio', 'Open the current project or the Local sites dashboard')
           .example('$0 studio /path/to/my-site', 'Open a project without changing folders')
           .example('$0 studio --new my-site', 'Create a new project and open Studio');
       }
@@ -176,6 +176,9 @@ export default function up({ studio = false } = {}) {
       const directory = studio && argv.directory ? path.resolve(argv.directory) : process.cwd();
       if (studio && argv.directory) {
         executor.withDirectory(directory);
+      }
+      if (studio) {
+        executor.withStudioLauncherFallback(!argv.directory);
       }
 
       await executor

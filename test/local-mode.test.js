@@ -55,6 +55,35 @@ describe('Local-first development', () => {
     assert.equal(await fs.promises.readFile(file, 'utf8'), original);
   });
 
+  it('serves only the site launcher from a non-EDS directory', async () => {
+    const folder = path.join(root, 'unconfigured');
+    await fs.promises.mkdir(path.join(folder, 'content'), { recursive: true });
+    await fs.promises.writeFile(path.join(folder, 'content/index.html'), '<h1>Not a Studio project</h1>');
+    await command.withDirectory(folder).withStudio(true).withStudioLauncherFallback(true).run();
+    const origin = `http://127.0.0.1:${command.project.server.port}`;
+    const base = `${origin}/.aem/cli/studio`;
+    const shell = await fetch(base);
+    assert.equal(shell.status, 200);
+    assert.match(await shell.text(), /data-studio-launcher/);
+    assert.equal((await (await fetch(`${base}/session`)).json()).project, null);
+    assert.equal((await fetch(`${base}/studio.js`)).status, 200);
+    assert.equal((await fetch(`${base}/page?path=/`)).status, 404);
+    assert.equal((await fetch(`${origin}/index.html`)).status, 404);
+    assert.equal((await fetch(`${base}/sites/open`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'existing', directory: root }),
+    })).status, 401);
+    assert.deepEqual(await fs.promises.readdir(folder), ['content']);
+  });
+
+  it('still opens the editor in an existing project when launcher fallback is enabled', async () => {
+    await command.withStudio(true).withStudioLauncherFallback(true).run();
+    const base = `http://127.0.0.1:${command.project.server.port}/.aem/cli/studio`;
+    assert.doesNotMatch(await (await fetch(base)).text(), /data-studio-launcher/);
+    assert.equal((await fetch(`${base}/page?path=/`)).status, 200);
+  });
+
   ['aem.js', 'lib-franklin.js'].forEach((runtime) => {
     it(`recognizes an existing EDS project using scripts/${runtime}`, async () => {
       await fs.promises.unlink(path.join(root, 'head.html'));

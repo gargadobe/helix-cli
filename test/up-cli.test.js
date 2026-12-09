@@ -57,6 +57,7 @@ describe('hlx up', () => {
     mockUp.withHtmlMount.returnsThis();
     mockUp.withPreferPlainHtml.returnsThis();
     mockUp.withStudio.returnsThis();
+    mockUp.withStudioLauncherFallback.returnsThis();
     mockUp.withNew.returnsThis();
     mockUp.withImportContent.returnsThis();
     mockUp.withLocal.returnsThis();
@@ -93,6 +94,7 @@ describe('hlx up', () => {
   it('opens Studio with a short command on an available port without stopping other servers', async () => {
     await cli.run(['studio']);
     sinon.assert.calledWithExactly(mockUp.withStudio, true);
+    sinon.assert.calledWithExactly(mockUp.withStudioLauncherFallback, true);
     sinon.assert.calledWithExactly(mockUp.withOpen, '/.aem/cli/studio?path=/');
     sinon.assert.calledWithExactly(mockUp.withHttpPort, 0);
     sinon.assert.calledWithExactly(mockUp.withKill, false);
@@ -121,6 +123,7 @@ describe('hlx up', () => {
       await saveSiteTokenToFile(mockToken, root);
       await cli.run(['studio', root, '--local']);
       sinon.assert.calledWithExactly(mockUp.withDirectory, root);
+      sinon.assert.calledWithExactly(mockUp.withStudioLauncherFallback, false);
       sinon.assert.calledWithExactly(mockUp.withSiteToken, mockToken);
       sinon.assert.calledWithExactly(mockUp.withLocal, true);
     } finally {

@@ -808,7 +808,13 @@ const studio = {
   get selected() { return selected; },
 };
 
-try {
+async function startStudio() {
+  if (document.body.hasAttribute('data-studio-launcher')) {
+    ({ token } = await request(`${route}/session`));
+    initSites(studio);
+    $('#workspace-switcher').click();
+    return;
+  }
   if (document.body.dataset.developerTools === 'enabled') {
     initDeveloper(studio);
   }
@@ -840,6 +846,10 @@ try {
   if (reopen) {
     showTab('ai');
   }
+}
+
+try {
+  await startStudio();
 } catch (error) {
   message(error.message, true);
 }
