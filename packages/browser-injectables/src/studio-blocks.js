@@ -191,7 +191,7 @@ function createVariantPreview(studio, insert) {
   };
 }
 
-function createBlockPreview() {
+function createBlockPreview(route) {
   const dialog = element('dialog', { className: 'studio-dialog block-preview' });
   dialog.setAttribute('aria-labelledby', 'block-preview-title');
   const title = element('h2', { id: 'block-preview-title' });
@@ -226,6 +226,7 @@ function createBlockPreview() {
   let address;
   let blockTitle;
   let source;
+  let local = false;
   let trigger;
   let timer;
 
@@ -235,10 +236,11 @@ function createBlockPreview() {
       title: `${blockTitle} block example`,
       referrerPolicy: 'no-referrer',
     });
-    // Examples can run their demos, but cannot open windows or navigate Studio.
+    // Examples can run their demos, but cannot open windows or navigate Studio. The local
+    // playground renders this project's own block code, so its module scripts need the origin.
     const sameOrigin = new URL(address).origin === window.location.origin;
-    current.setAttribute('sandbox', sameOrigin ? 'allow-scripts' : 'allow-scripts allow-same-origin');
-    status.textContent = `Loading ${source} example…`;
+    current.setAttribute('sandbox', sameOrigin && !local ? 'allow-scripts' : 'allow-scripts allow-same-origin');
+    status.textContent = local ? 'Loading the project block…' : `Loading ${source} example…`;
     stage.setAttribute('aria-busy', 'true');
     current.addEventListener('load', () => {
       if (frame !== current || !dialog.open) {
@@ -246,7 +248,9 @@ function createBlockPreview() {
       }
       clearTimeout(timer);
       stage.setAttribute('aria-busy', 'false');
-      status.textContent = `${source} example · separate from your document`;
+      status.textContent = local
+        ? 'Project block · rendered with your code and sample content, separate from your document'
+        : `${source} example · separate from your document`;
     });
     current.addEventListener('error', () => {
       if (frame === current && dialog.open) {
@@ -283,6 +287,8 @@ function createBlockPreview() {
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
       return;
     }
+    local = Boolean(block.local) && url.origin === window.location.origin
+      && url.pathname === `${route}/developer/playground`;
     address = url.href;
     blockTitle = block.title;
     source = block.inBlocksUI ? 'Project block' : 'Adobe collection';
@@ -310,7 +316,7 @@ export function initBlockPicker(studio) {
   const createForm = document.querySelector('#new-block-form');
   const createInput = document.querySelector('#new-block-name');
   const createToggle = document.querySelector('#new-block-toggle');
-  const showPreview = createBlockPreview();
+  const showPreview = createBlockPreview(studio.route);
   let blocks = [];
   let filter = 'all';
   let collectionError = null;
@@ -481,13 +487,20 @@ export function initBlockPicker(studio) {
     return element('span', { className: 'badge collection', textContent: 'Collection' });
   };
 
+  // Cards are keyed by block name so their live thumbnails are not reloaded on every
+  // search, filter or insert. Thumbnails refresh when the catalog is fetched again.
+  const cards = new Map();
+  const empty = element('li', { className: 'empty' });
+  let loaded = 0;
   const render = () => {
     const query = search.value.trim().toLowerCase();
-    const visible = blocks.filter((block) => (filter === 'all'
+    const matches = (block) => (filter === 'all'
       || (filter === 'project' && block.inProject)
       || (filter === 'collection' && block.inCollection))
-      && `${block.name} ${block.description}`.toLowerCase().includes(query));
-    list.replaceChildren(...visible.map((block) => {
+      && `${block.name} ${block.description}`.toLowerCase().includes(query);
+    let previous = null;
+    let shown = 0;
+    for (const block of blocks) {
       const tools = element('div', { className: 'card-tools' });
       if (block.editorUrl) {
         tools.append(link('code', 'Open code in VS Code', block.editorUrl, false));
@@ -539,19 +552,56 @@ export function initBlockPicker(studio) {
           event.stopPropagation();
         }
       });
-      const card = element(
-        'li',
-        { className: 'card' },
-        blockThumbnail(block, showPreview),
+      let entry = cards.get(block.name);
+      if (!entry) {
+        const card = element('li', { className: 'card' });
+        card.dataset.name = block.name;
+        entry = { card };
+        cards.set(block.name, entry);
+      }
+      const previewUrl = block.livePreview
+        ? `${studio.route}/developer/playground?name=${encodeURIComponent(block.name)}&requestId=thumbnail-${loaded}`
+        : null;
+      const key = previewUrl || `static|${block.exampleUrl || ''}`;
+      if (entry.key !== key) {
+        const thumbnail = blockThumbnail(block, showPreview, { previewUrl });
+        if (entry.thumbnail) {
+          entry.thumbnail.replaceWith(thumbnail);
+        } else {
+          entry.card.prepend(thumbnail);
+        }
+        entry.thumbnail = thumbnail;
+        entry.key = key;
+      }
+      while (entry.thumbnail.nextSibling) {
+        entry.thumbnail.nextSibling.remove();
+      }
+      entry.card.append(
         element('div', { className: 'card-head' }, icon('block'), element('strong', { textContent: block.title }), badge(block), information),
         ...(block.conflict ? [element('p', { className: 'hint', textContent: block.conflict })] : []),
         element('div', { className: 'card-foot' }, meta, tools),
       );
-      card.dataset.name = block.name;
-      return card;
-    }));
-    if (!visible.length) {
-      list.append(element('li', { className: 'empty', textContent: blocks.length ? 'No blocks match.' : 'No blocks yet.' }));
+      entry.card.hidden = !matches(block);
+      shown += entry.card.hidden ? 0 : 1;
+      // Keep catalog order without moving cards that are already in place.
+      const next = previous ? previous.nextSibling : list.firstChild;
+      if (entry.card !== next) {
+        list.insertBefore(entry.card, next);
+      }
+      previous = entry.card;
+    }
+    const names = new Set(blocks.map(({ name }) => name));
+    for (const [name, entry] of cards) {
+      if (!names.has(name)) {
+        entry.card.remove();
+        cards.delete(name);
+      }
+    }
+    empty.textContent = blocks.length ? 'No blocks match.' : 'No blocks yet.';
+    if (shown) {
+      empty.remove();
+    } else {
+      list.append(empty);
     }
   };
 
@@ -566,6 +616,7 @@ export function initBlockPicker(studio) {
         return;
       }
       ({ blocks } = local);
+      loaded = current;
       render();
       say(`${blocks.length} in project · Checking Adobe collection…`);
       const result = await studio.request(`${studio.route}/blocks`);

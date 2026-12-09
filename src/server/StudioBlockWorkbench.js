@@ -279,7 +279,8 @@ export default class StudioBlockWorkbench {
     }
     const starter = `<div class="${selected.name}"><div><div>`
       + `<p>Edit ${selected.name} content here.</p></div></div></div>`;
-    const html = sample?.html || starter;
+    const draft = sample ? null : await this.blocks.draftSample(selected.name);
+    const html = sample?.html || draft || starter;
     const tree = unified().use(rehypeParse, { fragment: true }).parse(html);
     const node = select(`div.${selected.name}`, tree);
     if (selected.variant || body.variantMode === 'replace') {
@@ -290,7 +291,7 @@ export default class StudioBlockWorkbench {
       page: sample?.page || '',
       html: toHtml(node),
       variants: node.properties.className.slice(1),
-      starter: !sample,
+      starter: !sample && !draft,
     };
   }
 

@@ -24,6 +24,7 @@ describe('Studio native agent conversation', () => {
   let children;
   let spawnAgent;
   let autoInitialize;
+  let capabilities;
 
   function fakeAgent() {
     const child = new EventEmitter();
@@ -39,7 +40,7 @@ describe('Studio native agent conversation', () => {
       const request = JSON.parse(String(data));
       child.requests.push(request);
       if (request.method === 'initialize' && autoInitialize) {
-        child.reply(request.id, { protocolVersion: 1 });
+        child.reply(request.id, { protocolVersion: 1, agentCapabilities: capabilities });
       } else if (request.method === 'session/new') {
         child.reply(request.id, { sessionId: 'native-session' });
       }
@@ -52,6 +53,7 @@ describe('Studio native agent conversation', () => {
   beforeEach(() => {
     children = [];
     autoInitialize = true;
+    capabilities = undefined;
     spawnAgent = sinon.spy(fakeAgent);
     bridge = new StudioAgentBridge('/test/project', { spawnAgent });
   });
@@ -289,6 +291,52 @@ describe('Studio native agent conversation', () => {
     await windows.connect('opencode');
     assert.equal(windows.snapshot().handoff.command, 'cd /d "C:\\Sites\\My Site" && opencode --session native-session');
     windows.close();
+  });
+
+  it('sends a sketch only to image-capable agents and scopes approvals to the drawn block', async () => {
+    await bridge.connect('copilot');
+    assert.equal(bridge.snapshot().images, false);
+    assert.throws(() => bridge.send('Build it', '', { image: 'iVBORw0KGgo=' }), { status: 400 });
+    bridge.close();
+    capabilities = { promptCapabilities: { image: true } };
+    await bridge.connect('copilot');
+    const child = children[1];
+    assert.equal(bridge.snapshot().images, true);
+    bridge.send('Build the "promo" block from my sketch.', 'Instructions', {
+      image: 'iVBORw0KGgo=',
+      draft: 'promo',
+      approve: { kinds: ['edit', 'read'], directory: 'blocks/promo' },
+    });
+    const prompt = child.requests.find((request) => request.method === 'session/prompt');
+    assert.deepEqual(prompt.params.prompt[1], { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo=' });
+    assert.equal(bridge.snapshot().draft, 'promo');
+    assert.equal(bridge.snapshot().events.find((event) => event.type === 'user').image, 'iVBORw0KGgo=');
+    const request = (id, toolCall) => child.stdout.write(`${JSON.stringify({
+      jsonrpc: '2.0', id, method: 'session/request_permission', params: { toolCall, options: [{ optionId: 'once', kind: 'allow_once' }] },
+    })}\n`);
+    request('inside', { kind: 'edit', locations: [{ path: '/test/project/blocks/promo/promo.js' }] });
+    request('sample', { kind: 'edit', content: [{ type: 'diff', path: 'blocks/promo/_studio/sample.html', newText: 'x' }] });
+    request('read', { kind: 'read', locations: [{ path: '/test/project/styles/styles.css' }] });
+    request('outside', { kind: 'edit', locations: [{ path: '/test/project/blocks/hero/hero.css' }] });
+    request('escape', { kind: 'edit', rawInput: { path: '/test/project/blocks/promo/../../scripts/aem.js' } });
+    request('mixed', { kind: 'edit', locations: [{ path: 'blocks/promo/promo.css' }, { path: 'styles/styles.css' }] });
+    request('unnamed', { kind: 'edit' });
+    request('command', { kind: 'execute', rawInput: { command: 'npm test' } });
+    const answered = (id) => child.requests.some((entry) => entry.id === id && entry.result);
+    assert.deepEqual(['inside', 'sample', 'read'].map(answered), [true, true, true]);
+    assert.deepEqual(['outside', 'escape', 'mixed', 'unnamed', 'command'].map(answered), [false, false, false, false, false]);
+    assert.equal(bridge.snapshot().permissions.length, 5);
+    for (const permission of bridge.snapshot().permissions) {
+      bridge.approve(permission.id, null);
+    }
+    child.reply(prompt.id, { stopReason: 'end_turn' });
+    await tick();
+    const turn = bridge.snapshot().events.at(-1);
+    assert.equal(turn.draft, 'promo');
+    assert.equal(bridge.snapshot().draft, null);
+    bridge.send('Plain follow-up');
+    request('later', { kind: 'edit', locations: [{ path: 'blocks/promo/promo.js' }] });
+    assert.equal(answered('later'), false);
   });
 
   it('stops a turn without disconnecting and cancels pending approvals', async () => {

@@ -535,4 +535,118 @@ describe('Local content Studio', () => {
     assert.equal((await fetch(`${base}/blocks/promo/sample`)).status, 404);
     assert.equal((await fetch(`${base}/blocks?source=invalid`)).status, 400);
   });
+
+  it('marks project blocks with authored content for live previews', async () => {
+    const write = async (file, text) => {
+      await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
+      await fs.writeFile(path.join(root, file), text);
+    };
+    await write('blocks/drawn/drawn.js', 'export default function decorate() {}\n');
+    await write('blocks/drawn/_studio/sample.html', '<div class="drawn"><div><div>Hi</div></div></div>');
+    await write('blocks/used/used.js', 'export default function decorate() {}\n');
+    await write('blocks/bare/bare.js', 'export default function decorate() {}\n');
+    await write('blocks/footer/footer.js', 'export default function decorate() {}\n');
+    await fs.writeFile(path.join(root, 'content/index.html'), '<main><div><div class="used"><div><div>On a page</div></div></div><div class="footer"><div><div>x</div></div></div></div></main>');
+    await start();
+    const { blocks } = await (await fetch(`${base}/blocks?source=project`)).json();
+    const live = Object.fromEntries(blocks.map(({ name, livePreview }) => [name, livePreview]));
+    assert.deepEqual(live, {
+      bare: false, drawn: true, footer: false, used: true,
+    });
+  });
+
+  it('builds drawn blocks as drafts that join the catalog only after acceptance', async () => {
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]).toString('base64');
+    let building = null;
+    const send = sinon.stub(StudioAgentBridge.prototype, 'send').callsFake((text, context, options) => {
+      building = options.draft;
+      return { state: 'working', events: [], permissions: [] };
+    });
+    sinon.stub(StudioAgentBridge.prototype, 'snapshot').callsFake(() => ({ draft: building }));
+    await start();
+    await session();
+    const unauthenticated = await fetch(`${base}/agent/draw`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'promo', image: png }),
+    });
+    assert.equal(unauthenticated.status, 401);
+    assert.equal((await mutate('/agent/draw', 'POST', { name: 'Promo Banner', image: png })).status, 400);
+    assert.equal((await mutate('/agent/draw', 'POST', { name: 'header', image: png })).status, 400);
+    assert.equal((await mutate('/agent/draw', 'POST', { name: 'promo', image: 'R0lGODlhAQABAAAAACw=' })).status, 400);
+    assert.equal((await mutate('/agent/draw', 'POST', { name: 'promo', image: `${png}<script>` })).status, 400);
+    assert.equal((await mutate('/agent/draw', 'POST', { name: 'promo', image: png, notes: 'x'.repeat(2001) })).status, 400);
+    await fs.mkdir(path.join(root, 'blocks/hero'), { recursive: true });
+    assert.equal((await mutate('/agent/draw', 'POST', { name: 'hero', image: png })).status, 409);
+    assert.equal(send.callCount, 0);
+
+    assert.equal((await mutate('/agent/draw', 'POST', {
+      name: 'promo', image: png, notes: 'Three cards per row', page: '/',
+    })).status, 200);
+    const [text, context, options] = send.firstCall.args;
+    assert.equal(text, 'Build the "promo" block from my sketch.\n\nNotes: Three cards per row');
+    assert.match(context, /blocks\/promo\/promo\.js/);
+    assert.match(context, /blocks\/promo\/_studio\/sample\.html/);
+    assert.match(context, /do not run shell commands/);
+    assert.equal(options.image, png);
+    assert.deepEqual(options.approve, { kinds: ['edit', 'read', 'search', 'think'], directory: 'blocks/promo' });
+    assert.match(context, /Keep the styling simple and close to the sketch/);
+    assert.doesNotMatch(context, /wireframe/);
+    assert.equal((await mutate('/agent/draw', 'POST', { name: 'themed', image: png, theme: 'yes' })).status, 400);
+    assert.equal((await mutate('/agent/draft/promo/accept', 'POST', {})).status, 409);
+
+    // The agent writes the block and an authored sample while the draft is pending.
+    building = null;
+    await fs.mkdir(path.join(root, 'blocks/promo/_studio'), { recursive: true });
+    await fs.writeFile(path.join(root, 'blocks/promo/promo.js'), 'export default function decorate() {}\n');
+    await fs.writeFile(path.join(root, 'blocks/promo/promo.css'), '.promo { display: grid; }\n');
+    await fs.writeFile(path.join(root, 'blocks/promo/_studio/sample.html'), '<div class="promo wide Bad" id="x" onclick="steal()"><div><div><h2>Launch faster</h2>'
+      + '<img src="javascript:alert(1)"><a href="#">Start</a></div></div></div>');
+    const listed = await (await fetch(`${base}/blocks?source=project`)).json();
+    assert.deepEqual(listed.blocks.map(({ name }) => name), []);
+    const playground = await (await fetch(`${base}/developer/playground?name=promo&requestId=r1`)).text();
+    assert.match(playground, /<div class="promo wide"><div><div><h2>Launch faster<\/h2>/);
+    assert.doesNotMatch(playground, /onclick|javascript:|id="x"/);
+    assert.equal((await mutate('/agent/draft/promo/maybe', 'POST', {})).status, 400);
+    assert.equal((await mutate('/agent/draft/other/accept', 'POST', {})).status, 404);
+    assert.equal((await mutate('/agent/draft/promo/accept', 'POST', {})).status, 200);
+    const accepted = await (await fetch(`${base}/blocks?source=project`)).json();
+    assert.deepEqual(accepted.blocks.map(({ name }) => name), ['promo']);
+    const sample = await (await fetch(`${base}/blocks/promo/sample`)).json();
+    assert.equal(sample.from, 'sample');
+    assert.match(sample.html, /Launch faster/);
+    assert.equal((await mutate('/agent/draft/promo/discard', 'POST', {})).status, 404);
+
+    // With the theme option, the site's tokens and button styles guide the styling.
+    await fs.mkdir(path.join(root, 'styles'), { recursive: true });
+    await fs.writeFile(path.join(root, 'styles/styles.css'), `:root {
+  /* colors */
+  --link-color: #3b63fb;
+  --body-font-family: roboto, sans-serif;
+  --evil: x; } body { color: red
+}
+@media (width >= 900px) { :root { --link-color: #000; } }
+a.button:any-link { border-radius: 2.4em; background-color: var(--link-color); }
+`);
+    assert.equal((await mutate('/agent/draw', 'POST', {
+      name: 'themed', image: png, theme: true,
+    })).status, 200);
+    const [themedText, themedContext] = send.lastCall.args;
+    assert.match(themedText, /Style: match the colors and theme of this site\./);
+    assert.match(themedContext, /wireframe for layout only/);
+    assert.match(themedContext, /--link-color: #3b63fb; --body-font-family: roboto, sans-serif; --evil: x\./);
+    assert.doesNotMatch(themedContext, /--link-color: #000/);
+    assert.match(themedContext, /a\.button:any-link \{ border-radius: 2\.4em; background-color: var\(--link-color\); \}/);
+    assert.match(themedContext, /var\(--token\) custom properties inside \.themed rules/);
+    building = null;
+    assert.equal((await mutate('/agent/draft/themed/discard', 'POST', {})).status, 200);
+
+    // Discarding deletes the draft folder, even when the agent never wrote the block script.
+    assert.equal((await mutate('/agent/draw', 'POST', { name: 'teaser', image: png })).status, 200);
+    building = null;
+    await fs.mkdir(path.join(root, 'blocks/teaser'), { recursive: true });
+    await fs.writeFile(path.join(root, 'blocks/teaser/teaser.css'), '.teaser {}\n');
+    assert.equal((await mutate('/agent/draft/teaser/accept', 'POST', {})).status, 409);
+    assert.equal((await mutate('/agent/draft/teaser/discard', 'POST', {})).status, 200);
+    await assert.rejects(fs.stat(path.join(root, 'blocks/teaser')), { code: 'ENOENT' });
+    assert.ok(await fs.stat(path.join(root, 'blocks/promo/promo.js')));
+  });
 });

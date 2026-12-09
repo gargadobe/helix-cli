@@ -109,6 +109,7 @@ describe('Local content Studio browser', () => {
     window.localStorage.removeItem('aem-studio-ai-open');
     window.localStorage.removeItem('aem-studio-agent');
     window.localStorage.removeItem('aem-studio-ai-auto');
+    window.localStorage.removeItem('aem-studio-draw-theme');
     frame = document.createElement('iframe');
     document.body.append(frame);
     const previewUrl = new URL('./studio-preview.html', import.meta.url).pathname;
@@ -466,6 +467,82 @@ describe('Local content Studio browser', () => {
     await waitFor(() => !preview.querySelector('iframe') && doc.activeElement === button);
     assert.isFalse(doc.querySelector('#save').disabled);
     assert.isUndefined(frame.contentWindow.installSource);
+  });
+
+  it('shows a live thumbnail and project preview for custom blocks with authored content', async () => {
+    frame.contentWindow.blocks.push({
+      name: 'search-panel',
+      title: 'Search Panel',
+      description: 'Drawn by the agent',
+      inProject: true,
+      inCollection: false,
+      livePreview: true,
+      usage: [],
+    }, {
+      name: 'empty-shell', title: 'Empty Shell', description: 'No content yet', inProject: true, usage: [],
+    });
+    doc.querySelector('#block-refresh').click();
+    await waitFor(() => doc.querySelector('[aria-label="Preview Search Panel"]'));
+    const thumbnail = doc.querySelector('[aria-label="Preview Search Panel"]');
+    assert.isTrue(thumbnail.classList.contains('live'));
+    assert.include(thumbnail.textContent, 'Live preview');
+    let live = thumbnail.querySelector('iframe');
+    const url = new URL(live.src);
+    assert.equal(url.pathname, '/.aem/cli/studio/developer/playground');
+    assert.equal(url.searchParams.get('name'), 'search-panel');
+    assert.equal(live.getAttribute('loading'), 'lazy');
+    assert.equal(live.getAttribute('aria-hidden'), 'true');
+    assert.equal(live.tabIndex, -1);
+    // Known layouts keep their sketch but preview the project's own block locally.
+    frame.contentWindow.blocks[0].livePreview = true;
+    doc.querySelector('#block-refresh').click();
+    await waitFor(() => doc.querySelector('[aria-label="Preview Hero"]'));
+    const hero = doc.querySelector('[aria-label="Preview Hero"]');
+    assert.include(hero.textContent, 'Layout sketch');
+    assert.isNull(hero.querySelector('iframe'));
+    hero.click();
+    const heroPreview = doc.querySelector('.block-preview');
+    assert.equal(new URL(heroPreview.querySelector('iframe').src).searchParams.get('name'), 'hero');
+    heroPreview.querySelector('[aria-label="Close block preview"]').click();
+    await waitFor(() => !heroPreview.open);
+    // Custom blocks without content keep the generic placeholder.
+    const shell = doc.querySelector('[data-name="empty-shell"] .block-thumbnail');
+    assert.equal(shell.tagName, 'DIV');
+    assert.include(shell.textContent, 'Custom block');
+
+    // Searching and filtering hide cards without reloading live thumbnails.
+    live = doc.querySelector('[data-name="search-panel"] iframe');
+    const search = doc.querySelector('#block-search');
+    search.value = 'hero';
+    search.dispatchEvent(new Event('input'));
+    assert.isTrue(doc.querySelector('[data-name="search-panel"]').hidden);
+    assert.isFalse(doc.querySelector('[data-name="hero"]').hidden);
+    search.value = 'search';
+    search.dispatchEvent(new Event('input'));
+    assert.isFalse(doc.querySelector('[data-name="search-panel"]').hidden);
+    assert.equal(doc.querySelector('[data-name="search-panel"] iframe'), live);
+    search.value = 'nothing-matches';
+    search.dispatchEvent(new Event('input'));
+    assert.include(doc.querySelector('#block-list').textContent, 'No blocks match.');
+    search.value = '';
+    search.dispatchEvent(new Event('input'));
+    assert.notInclude(doc.querySelector('#block-list').textContent, 'No blocks match.');
+
+    doc.querySelector('[aria-label="Preview Search Panel"]').click();
+    const preview = doc.querySelector('.block-preview');
+    assert.isTrue(preview.open);
+    const frameInDialog = preview.querySelector('iframe');
+    assert.equal(new URL(frameInDialog.src).searchParams.get('name'), 'search-panel');
+    assert.equal(frameInDialog.getAttribute('sandbox'), 'allow-scripts allow-same-origin');
+    preview.querySelector('[aria-label="Close block preview"]').click();
+    await waitFor(() => !preview.open);
+
+    // A catalog refresh renders a fresh thumbnail for changed block code.
+    doc.querySelector('#block-refresh').click();
+    await waitFor(() => doc.querySelector('[data-name="search-panel"] iframe') !== live);
+    frame.contentWindow.blocks = frame.contentWindow.blocks.filter(({ name }) => name !== 'search-panel');
+    doc.querySelector('#block-refresh').click();
+    await waitFor(() => !doc.querySelector('[data-name="search-panel"]'));
   });
 
   it('previews saved styles and applies only ready classes with Undo preserving the draft', async () => {
@@ -1200,7 +1277,7 @@ describe('Local content Studio browser', () => {
 
   it('fills or sends quick prompts and stops a running turn', async () => {
     await connectAgent();
-    const buttons = [...doc.querySelectorAll('#agent-suggestions button')];
+    const buttons = [...doc.querySelectorAll('#agent-suggestions button:not([data-action])')];
     assert.deepEqual(buttons.map((button) => button.textContent), ['Create a block', "Improve this section's copy", 'Generate alt text', 'Check accessibility', 'Translate page']);
     buttons[0].click();
     assert.equal(doc.querySelector('#agent-prompt').value, 'Create a new block for this project called ');
@@ -1354,6 +1431,103 @@ describe('Local content Studio browser', () => {
     await connectAgent();
     frame.contentWindow.agentState.handoff = null;
     await waitFor(() => doc.querySelector('#agent-terminal').hidden);
+  });
+
+  async function sketchBlock(name) {
+    doc.querySelector('#agent-draw').click();
+    const dialog = doc.querySelector('.draw-dialog');
+    await waitFor(() => dialog.open);
+    const canvas = dialog.querySelector('canvas');
+    const bounds = canvas.getBoundingClientRect();
+    const at = (type, x, y) => canvas.dispatchEvent(new frame.contentWindow.PointerEvent(type, {
+      bubbles: true, button: 0, pointerId: 1, clientX: bounds.left + x, clientY: bounds.top + y,
+    }));
+    at('pointerdown', 20, 20);
+    at('pointermove', 200, 120);
+    at('pointerup', 200, 120);
+    const input = dialog.querySelector('input[name="name"]');
+    input.value = name;
+    input.dispatchEvent(new Event('input'));
+    dialog.querySelector('[type="submit"]').click();
+    await waitFor(() => frame.contentWindow.drawRequest?.name === name);
+    return dialog;
+  }
+
+  function finishDrawing(name, sequence) {
+    Object.assign(frame.contentWindow.agentState, { state: 'ready', draft: null, turn: frame.contentWindow.agentState.turn + 1 });
+    frame.contentWindow.agentState.events.push({
+      sequence, type: 'turn', text: 'Turn complete.', stopReason: 'end_turn', files: [`blocks/${name}/${name}.js`], draft: name,
+    });
+  }
+
+  it('draws a block in the AI panel, then accepts the agent\'s draft into Blocks', async () => {
+    await connectAgent();
+    const draw = doc.querySelector('#agent-draw');
+    await waitFor(() => !draw.hidden);
+    assert.exists(doc.querySelector('#agent-suggestions [data-action="draw"]:not([hidden])'));
+    await sketchBlock('promo');
+    const request = frame.contentWindow.drawRequest;
+    assert.match(request.image, /^iVBORw0KGgo/);
+    assert.equal(request.page, doc.querySelector('#page-path').value);
+    assert.isTrue(request.theme);
+    await waitFor(() => doc.querySelector('#agent-log .msg-sketch'));
+    assert.equal(doc.querySelector('#agent-log .msg-sketch').getAttribute('src'), `data:image/png;base64,${request.image}`);
+    assert.isTrue(draw.disabled);
+    finishDrawing('promo', 2);
+    const review = doc.querySelector('.draft-review');
+    await waitFor(() => review.open);
+    assert.include(review.querySelector('h2').textContent, 'Promo');
+    const frameUrl = new URL(review.querySelector('iframe').src);
+    assert.equal(frameUrl.pathname, '/.aem/cli/studio/developer/playground');
+    assert.equal(frameUrl.searchParams.get('name'), 'promo');
+    review.querySelector('[aria-label="Mobile"]').click();
+    assert.equal(review.querySelector('.draft-stage').dataset.width, '390');
+    frame.contentWindow.draftFailure = 'The agent did not create blocks/promo/promo.js.';
+    review.querySelector('.dialog-actions .primary').click();
+    await waitFor(() => review.querySelector('.draft-review-status').dataset.error === 'true');
+    assert.include(review.querySelector('.draft-review-status').textContent, 'did not create');
+    frame.contentWindow.draftFailure = null;
+    review.querySelector('.dialog-actions .primary').click();
+    await waitFor(() => !review.open);
+    assert.equal(frame.contentWindow.draftDecision, '/.aem/cli/studio/agent/draft/promo/accept');
+    const controls = doc.querySelector('#agent-log .draft-controls');
+    assert.equal(controls.dataset.status, 'accepted');
+    assert.include(controls.textContent, 'Open Blocks');
+    assert.include(doc.querySelector('#status').textContent, 'Added Promo to Blocks');
+    controls.querySelector('button').click();
+    assert.equal(doc.querySelector('#tab-blocks').getAttribute('aria-selected'), 'true');
+  });
+
+  it('discards a drawn block only after confirmation, and can review it again later', async () => {
+    await connectAgent();
+    await waitFor(() => !doc.querySelector('#agent-draw').hidden);
+    await sketchBlock('teaser');
+    finishDrawing('teaser', 2);
+    const review = doc.querySelector('.draft-review');
+    await waitFor(() => review.open);
+    review.querySelector('.dialog-actions button:not(.primary):not(.draft-discard)').click();
+    await waitFor(() => !review.open);
+    const controls = doc.querySelector('#agent-log .draft-controls');
+    assert.equal(controls.dataset.status, 'pending');
+    controls.querySelector('button').click();
+    await waitFor(() => review.open);
+    review.querySelector('.draft-discard').click();
+    await answerDialog(false);
+    assert.isTrue(review.open);
+    assert.isUndefined(frame.contentWindow.draftDecision);
+    review.querySelector('.draft-discard').click();
+    await answerDialog(true);
+    await waitFor(() => !review.open);
+    assert.equal(frame.contentWindow.draftDecision, '/.aem/cli/studio/agent/draft/teaser/discard');
+    assert.equal(controls.dataset.status, 'discarded');
+    assert.isTrue(controls.querySelector('button').hidden);
+  });
+
+  it('hides drawing for agents that cannot read images', async () => {
+    frame.contentWindow.agentImages = false;
+    await connectAgent();
+    assert.isTrue(doc.querySelector('#agent-draw').hidden);
+    assert.isTrue(doc.querySelector('#agent-suggestions [data-action="draw"]').hidden);
   });
 
   it('discovers agent-created blocks and pages without replacing unsaved browser content', async () => {

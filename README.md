@@ -382,6 +382,24 @@ session ID and a ready-to-paste command, such as
 `cd <project> && opencode --session <session-id>`, that resumes the same
 conversation in the CLI with its history. **Copy and hand off** copies the
 command and disconnects Studio so only one place uses the conversation.
+
+**Draw a block** (in the message box and quick prompts, once an image-capable agent
+such as Copilot or OpenCode is connected) opens a canvas with pen, eraser,
+rectangle, ellipse, line and text-label tools, four colors, three stroke sizes,
+and undo, redo and clear. Name the block, add optional notes, and choose
+**Create block**: the sketch is sent to the agent as an image, and it writes
+`blocks/<name>/<name>.js`, `<name>.css` and sample content in
+`blocks/<name>/_studio/sample.html`. **Add colors and theme automatically** (on by
+default, remembered) treats the sketch as a wireframe: Studio reads the `:root`
+theme tokens and button styles from `styles/styles.css` and `styles/lazy-styles.css`
+and asks the agent to style the block with them instead of copying pen strokes;
+turn it off to keep the styling close to the sketch. During that turn, Studio approves edits
+inside `blocks/<name>/` and reads automatically; anything else, including
+commands, still asks you. When the agent finishes, a review opens with the block
+rendered in your project styles (desktop or mobile). **Accept block** adds it to
+the Blocks panel, where **Insert** uses the sample content; **Discard** deletes
+`blocks/<name>/`; **Decide later** keeps it pending, with **Review block** in the
+conversation. Drawn blocks stay out of the Blocks catalog until accepted.
 An idle connection closes after 30 minutes.
 
 The agent uses its existing CLI sign-in and configuration. Connecting may send

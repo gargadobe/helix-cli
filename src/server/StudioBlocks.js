@@ -29,6 +29,7 @@ const MEDIA_LIMIT = 10 * 1024 * 1024;
 const IMPORTS = /(?:\bfrom\s*|\bimport\s*(?:\(\s*)?)['"](\.[^'"]+)['"]/g;
 const RUNTIME = new Set(['scripts/aem.js', 'scripts/scripts.js']);
 const SYSTEM = new Set(['header', 'footer']);
+export const SAMPLE_FILE = '_studio/sample.html';
 const DESCRIPTIONS = {
   accordion: 'Expandable panels for FAQs and long, scannable content.',
   cards: 'A grid of cards, each with an optional image and text.',
@@ -278,11 +279,23 @@ export default class StudioBlocks {
       const block = this.summary(name, { inProject, inCollection: collection.includes(name) });
       if (inProject) {
         Object.assign(block, await this.describeProject(name));
+        // Project blocks render live in the local playground when there is authored content
+        // to show: a use on a page, or a sample written next to the block.
+        block.livePreview = !SYSTEM.has(name)
+          && (usage.has(name) || await this.hasSample(name));
       }
       block.usage = [...(usage.get(name)?.pages || [])].sort();
       return block;
     }));
     return { blocks, collectionError };
+  }
+
+  async hasSample(name) {
+    try {
+      return (await fs.stat(await this.safePath(`blocks/${name}/${SAMPLE_FILE}`))).isFile();
+    } catch {
+      return false;
+    }
   }
 
   async listBlocksUI() {
@@ -380,7 +393,11 @@ export default class StudioBlocks {
         fail(404, 'Block not found in this project.');
       }
       const used = (await this.pages.usage()).get(name);
-      return used ? { html: used.sample, starter: false, from: used.from } : starter;
+      if (used) {
+        return { html: used.sample, starter: false, from: used.from };
+      }
+      const draft = await this.draftSample(name);
+      return draft ? { html: draft, starter: false, from: 'sample' } : starter;
     }
     if (source !== 'collection') {
       fail(400, 'Choose project or collection blocks.');
@@ -402,6 +419,38 @@ export default class StudioBlocks {
       // Unavailable sample pages still get an editable starter row.
     }
     return starter;
+  }
+
+  /**
+   * Sample content written next to a block, for example by the agent that built it from a
+   * sketch. Returns sanitized canonical block HTML, or null when the block has no sample.
+   */
+  async draftSample(name) {
+    checkName(name);
+    let text;
+    try {
+      const file = await this.safePath(`blocks/${name}/${SAMPLE_FILE}`);
+      const stat = await fs.stat(file);
+      if (!stat.isFile() || stat.size > 256 * 1024) {
+        return null;
+      }
+      text = await fs.readFile(file, 'utf8');
+    } catch (error) {
+      if (['ENOENT', 'ENOTDIR'].includes(error.code) || error.status) {
+        return null;
+      }
+      throw error;
+    }
+    const tree = unified().use(rehypeParse, { fragment: true }).parse(text);
+    const block = select(`div.${name}`, tree);
+    if (!block) {
+      return null;
+    }
+    const clean = sanitize(block, `/blocks/${name}/_studio/`);
+    const classes = (clean.properties.className || []).map(String)
+      .filter((token, index) => index > 0 && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(token));
+    clean.properties = { ...clean.properties, className: [name, ...classes] };
+    return toHtml(clean);
   }
 
   async reserve(name) {

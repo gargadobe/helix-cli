@@ -123,23 +123,58 @@ function sketch(layout) {
   return svg;
 }
 
-export default function blockThumbnail(block, onPreview) {
-  const node = document.createElement(block.exampleUrl ? 'button' : 'div');
-  node.className = 'block-thumbnail';
+/**
+ * A scaled-down, non-interactive render of a project block from the local playground.
+ * The frame loads lazily and is hidden from assistive technology; the card's preview
+ * button is the accessible control.
+ */
+function live(block, url) {
+  const viewport = document.createElement('span');
+  viewport.className = 'block-thumbnail-live';
+  const frame = document.createElement('iframe');
+  frame.title = `${block.title} thumbnail`;
+  frame.loading = 'lazy';
+  frame.tabIndex = -1;
+  frame.setAttribute('aria-hidden', 'true');
+  // Project code renders exactly as on the site; same origin lets its module scripts load.
+  frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+  frame.src = url;
+  viewport.append(frame);
+  return viewport;
+}
+
+/**
+ * Card thumbnail. Known layouts get a sketch; custom project blocks with authored content
+ * (options.previewUrl) get a live render of the real block; others get a generic icon.
+ */
+export default function blockThumbnail(block, onPreview, { previewUrl } = {}) {
   const layout = LAYOUTS[block.name];
-  if (block.exampleUrl) {
+  // Online examples stay the preview for collection blocks; other project blocks with
+  // authored content preview locally.
+  const local = previewUrl && !block.exampleUrl;
+  const preview = block.exampleUrl || previewUrl;
+  const node = document.createElement(preview ? 'button' : 'div');
+  node.className = 'block-thumbnail';
+  if (preview) {
     node.type = 'button';
     node.setAttribute('aria-label', `Preview ${block.title}`);
     node.setAttribute('aria-haspopup', 'dialog');
-    node.addEventListener('click', () => onPreview(block, node));
+    node.addEventListener('click', () => onPreview(local ? { ...block, exampleUrl: previewUrl, local: true } : block, node));
   }
-  node.append(layout ? sketch(layout) : icon('block'));
+  // Known layouts keep their sketch; custom blocks show a live render instead of an icon.
+  const rendered = previewUrl && !layout;
+  if (rendered) {
+    node.classList.add('live');
+    node.append(live(block, previewUrl));
+  } else {
+    node.append(layout ? sketch(layout) : icon('block'));
+  }
   const caption = document.createElement('span');
   caption.className = 'block-thumbnail-caption';
   const label = document.createElement('span');
-  label.textContent = layout ? 'Layout sketch' : 'Custom block';
+  label.textContent = (rendered && 'Live preview') || (layout ? 'Layout sketch' : 'Custom block');
   caption.append(label);
-  if (block.exampleUrl) {
+  if (preview) {
     const action = document.createElement('span');
     action.append(icon('eye'), 'Preview');
     caption.append(action);

@@ -11,6 +11,7 @@
  */
 import { icon } from './studio-icons.js';
 import { renderMarkdown, lineDiff } from './studio-markdown.js';
+import { createDrawDialog } from './studio-draw.js';
 import {
   isBlock, isSection, blockInfo, excerpt,
 } from './studio-model.js';
@@ -172,6 +173,7 @@ export function initAgentWorkspace(studio) {
   const stop = $('#agent-stop');
   const auto = $('#agent-auto');
   const terminalButtons = [$('#agent-terminal'), $('#agent-terminal-ended')].filter(Boolean);
+  const drawButton = $('#agent-draw');
   const disconnect = $('#agent-disconnect');
   const connection = $('#agent-connection');
   const suggestions = $('#agent-suggestions');
@@ -191,6 +193,9 @@ export function initAgentWorkspace(studio) {
   let cancelling = false;
   let autoApprove = false;
   let handoff = null;
+  let canDraw = false;
+  let building = null;
+  const drafts = new Map();
   let sequence = 0;
   let completedTurn = 0;
   let primed = false;
@@ -235,6 +240,14 @@ export function initAgentWorkspace(studio) {
       form.dataset.auto = String(autoApprove);
     }
     suggestions.hidden = state !== 'ready' || messages > 0 || pendingApprovals > 0;
+    if (drawButton) {
+      drawButton.hidden = !connected || !canDraw;
+      drawButton.disabled = state !== 'ready' || pendingApprovals > 0;
+    }
+    suggestions.querySelectorAll('[data-action="draw"]').forEach((button) => {
+      // eslint-disable-next-line no-param-reassign
+      button.hidden = !canDraw;
+    });
     for (const button of list.querySelectorAll('button')) {
       button.disabled = connected;
     }
@@ -260,6 +273,9 @@ export function initAgentWorkspace(studio) {
     let typingLabel = {
       thinking: 'Thinking…', writing: 'Writing…', tool: 'Working on your project…',
     }[activity] || 'Working…';
+    if (building) {
+      typingLabel = `Building the ${building} block from your sketch…`;
+    }
     if (cancelling) {
       typingLabel = 'Stopping…';
     }
@@ -384,6 +400,10 @@ export function initAgentWorkspace(studio) {
       }));
       card.append(changed);
     }
+    if (event.draft) {
+      // eslint-disable-next-line no-use-before-define
+      card.append(draftControls(event.draft));
+    }
     const tools = element('div', 'tools');
     const review = element('button', 'small', 'Review changes');
     review.type = 'button';
@@ -502,6 +522,9 @@ export function initAgentWorkspace(studio) {
     if ('handoff' in snapshot) {
       handoff = snapshot.handoff || null;
     }
+    canDraw = Boolean(snapshot.images);
+    building = snapshot.draft || null;
+    const reviews = [];
     pendingApprovals = snapshot.permissions.length;
     const follow = nearBottom();
     const touched = new Set();
@@ -521,10 +544,20 @@ export function initAgentWorkspace(studio) {
       } else if (event.type === 'user') {
         messages += 1;
         current = null;
-        message('user').body.textContent = event.text;
+        const sent = message('user');
+        sent.body.textContent = event.text;
+        if (typeof event.image === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(event.image)) {
+          const sketch = element('img', 'msg-sketch');
+          sketch.src = `data:image/png;base64,${event.image}`;
+          sketch.alt = 'Your block sketch';
+          sent.body.prepend(sketch);
+        }
       } else if (event.type === 'turn') {
         current = null;
         renderTurn(event);
+        if (event.draft && primed) {
+          reviews.push(event.draft);
+        }
       } else {
         current = null;
         renderNote(event);
@@ -557,6 +590,10 @@ export function initAgentWorkspace(studio) {
       } else if (studio.pagePath && !studio.busy) {
         await studio.open(studio.pagePath);
       }
+    }
+    if (reviews.length && expected === epoch) {
+      // eslint-disable-next-line no-use-before-define
+      reviewDraft(reviews.at(-1));
     }
   };
 
@@ -872,8 +909,235 @@ export function initAgentWorkspace(studio) {
     }
   };
 
+  const draw = createDrawDialog();
+  let drawing = false;
+  async function openDraw() {
+    if (drawing || state !== 'ready' || pendingApprovals || !canDraw) {
+      return;
+    }
+    drawing = true;
+    try {
+      const result = await draw.open();
+      if (!result) {
+        return;
+      }
+      const expected = epoch;
+      state = 'working';
+      activity = 'thinking';
+      syncView();
+      try {
+        await render(await action('draw', { ...result, page: studio.pagePath || undefined }), expected);
+        draw.reset();
+        scrollToEnd();
+        poll();
+      } catch (error) {
+        if (expected !== epoch) {
+          return;
+        }
+        state = 'ready';
+        syncView();
+        showError(error);
+        // Keep the sketch so the author can fix the name and resubmit.
+        drawing = false;
+        openDraw();
+      }
+    } finally {
+      drawing = false;
+    }
+  }
+
+  const draftState = (name) => {
+    if (!drafts.has(name)) {
+      drafts.set(name, { status: 'pending', nodes: new Set() });
+    }
+    return drafts.get(name);
+  };
+  const syncDraft = (name) => {
+    const entry = draftState(name);
+    entry.nodes.forEach((controls) => {
+      const label = controls.querySelector('.draft-status');
+      const button = controls.querySelector('button');
+      // eslint-disable-next-line no-param-reassign
+      controls.dataset.status = entry.status;
+      label.textContent = {
+        pending: 'Waiting for your review. Not in Blocks yet.',
+        accepted: 'Accepted and added to Blocks.',
+        discarded: 'Discarded. Its files were deleted.',
+      }[entry.status];
+      button.hidden = entry.status === 'discarded';
+      button.replaceChildren(icon(entry.status === 'accepted' ? 'blocks' : 'eye'), document.createTextNode(entry.status === 'accepted' ? 'Open Blocks' : 'Review block'));
+    });
+  };
+  function draftControls(name) {
+    const controls = element('div', 'draft-controls');
+    const head = element('div', 'draft-head');
+    head.append(icon('pen'), element('strong', '', name), element('span', 'draft-status'));
+    const button = element('button', 'small primary');
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      if (draftState(name).status === 'accepted') {
+        studio.showTab('blocks');
+        document.querySelector('#block-search')?.focus();
+      } else {
+        // eslint-disable-next-line no-use-before-define
+        reviewDraft(name, button);
+      }
+    });
+    controls.append(head, button);
+    draftState(name).nodes.add(controls);
+    syncDraft(name);
+    return controls;
+  }
+
+  const review = element('dialog', 'studio-dialog draft-review');
+  review.setAttribute('aria-labelledby', 'draft-title');
+  document.body.append(review);
+  let reviewing = null;
+  let reviewRequest = null;
+  let reviewFrame = null;
+  let reviewTimer;
+  const reviewStatus = element('p', 'draft-review-status');
+  reviewStatus.setAttribute('role', 'status');
+  window.addEventListener('message', (event) => {
+    if (!review.open || event.source !== reviewFrame?.contentWindow
+      || event.origin !== window.location.origin
+      || event.data?.type !== 'aem-studio-playground' || event.data.requestId !== reviewRequest) {
+      return;
+    }
+    clearTimeout(reviewTimer);
+    reviewStatus.textContent = event.data.status === 'ready'
+      ? 'Rendered with your project styles and the sample content the agent wrote.'
+      : event.data.message || 'The block could not be rendered. Ask the agent to fix it, or discard it.';
+    reviewStatus.dataset.error = String(event.data.status !== 'ready');
+  });
+  review.addEventListener('close', () => {
+    clearTimeout(reviewTimer);
+    reviewFrame = null;
+    const opener = reviewing?.opener;
+    reviewing = null;
+    if (opener?.isConnected) {
+      opener.focus({ preventScroll: true });
+    }
+  });
+
+  function reviewDraft(name, opener) {
+    if (review.open) {
+      return;
+    }
+    reviewing = { name, opener };
+    const title = name.split('-').map((word) => word[0].toUpperCase() + word.slice(1)).join(' ');
+    const head = element('div', 'draft-review-head');
+    const mark = element('span', 'draw-mark');
+    mark.append(icon('pen'));
+    const titles = element('div', 'draw-titles');
+    const heading = element('h2', '', `Review the ${title} block`);
+    heading.id = 'draft-title';
+    titles.append(heading, element('p', '', `Built from your sketch in blocks/${name}/. It joins Blocks only when you accept it.`));
+    const close = element('button', 'icon-button');
+    close.type = 'button';
+    close.setAttribute('aria-label', 'Close');
+    close.append(icon('close'));
+    close.addEventListener('click', () => review.close());
+    head.append(mark, titles, close);
+
+    const widths = element('div', 'segmented icons');
+    widths.setAttribute('role', 'group');
+    widths.setAttribute('aria-label', 'Preview width');
+    const stage = element('div', 'draft-stage');
+    [['desktop', 'Desktop', ''], ['mobile', 'Mobile', '390']].forEach(([iconName, label, width], index) => {
+      const button = element('button');
+      button.type = 'button';
+      button.setAttribute('aria-label', label);
+      button.dataset.tip = label;
+      button.setAttribute('aria-pressed', String(index === 0));
+      button.append(icon(iconName));
+      button.addEventListener('click', () => {
+        widths.querySelectorAll('button').forEach((other) => other.setAttribute('aria-pressed', String(other === button)));
+        stage.dataset.width = width;
+      });
+      widths.append(button);
+    });
+    const reload = element('button', 'icon-button');
+    reload.type = 'button';
+    reload.setAttribute('aria-label', 'Reload preview');
+    reload.dataset.tip = 'Reload preview';
+    reload.append(icon('refresh'));
+    const toolbar = element('div', 'draft-toolbar');
+    toolbar.append(widths, reload, reviewStatus);
+
+    const loadPreview = () => {
+      clearTimeout(reviewTimer);
+      reviewRequest = window.crypto.randomUUID();
+      const url = new URL(`${studio.route}/developer/playground`, window.location.origin);
+      url.searchParams.set('name', name);
+      url.searchParams.set('requestId', reviewRequest);
+      reviewFrame = element('iframe');
+      reviewFrame.title = `${title} block preview`;
+      reviewFrame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+      reviewFrame.src = url.href;
+      stage.replaceChildren(reviewFrame);
+      reviewStatus.dataset.error = 'false';
+      reviewStatus.textContent = 'Loading the block…';
+      reviewTimer = setTimeout(() => {
+        reviewStatus.textContent = 'The preview is taking longer than expected. Reload it, or ask the agent to check the block code.';
+      }, 15000);
+    };
+    reload.addEventListener('click', loadPreview);
+
+    const actions = element('div', 'dialog-actions');
+    const discard = element('button', 'quiet draft-discard', 'Discard');
+    discard.type = 'button';
+    discard.prepend(icon('delete'));
+    const later = element('button', '', 'Decide later');
+    later.type = 'button';
+    later.addEventListener('click', () => review.close());
+    const accept = element('button', 'primary', 'Accept block');
+    accept.type = 'button';
+    accept.prepend(icon('check'));
+    const decide = async (decision) => {
+      actions.querySelectorAll('button').forEach((button) => button.setAttribute('disabled', ''));
+      try {
+        await action(`draft/${encodeURIComponent(name)}/${decision}`);
+        draftState(name).status = decision === 'accept' ? 'accepted' : 'discarded';
+        syncDraft(name);
+        studio.emit('project-changed');
+        review.close();
+        studio.message(decision === 'accept'
+          ? `Added ${title} to Blocks. Insert it from the Blocks panel.`
+          : `Discarded ${title} and deleted blocks/${name}/.`);
+      } catch (error) {
+        actions.querySelectorAll('button').forEach((button) => button.removeAttribute('disabled'));
+        reviewStatus.dataset.error = 'true';
+        reviewStatus.textContent = error.message;
+      }
+    };
+    accept.addEventListener('click', () => decide('accept'));
+    discard.addEventListener('click', async () => {
+      if (await studio.confirm({
+        title: `Discard the ${title} block?`,
+        description: `This deletes blocks/${name}/ and everything the agent wrote there. It cannot be undone.`,
+        confirmLabel: 'Discard block',
+        danger: true,
+      })) {
+        decide('discard');
+      }
+    });
+    actions.append(discard, element('span', 'draft-spacer'), later, accept);
+    review.replaceChildren(head, toolbar, stage, actions);
+    review.showModal();
+    loadPreview();
+    accept.focus();
+  }
+
   const renderSuggestions = () => {
-    suggestions.querySelector('.agent-suggestion-list').replaceChildren(...SUGGESTIONS.map((suggestion) => {
+    const sketch = element('button', 'agent-suggestion', 'Draw a block');
+    sketch.type = 'button';
+    sketch.dataset.action = 'draw';
+    sketch.hidden = !canDraw;
+    sketch.prepend(icon('pen'));
+    // eslint-disable-next-line no-use-before-define
+    sketch.addEventListener('click', () => openDraw());
+    suggestions.querySelector('.agent-suggestion-list').replaceChildren(sketch, ...SUGGESTIONS.map((suggestion) => {
       const button = element('button', 'agent-suggestion', suggestion.label);
       button.type = 'button';
       button.prepend(icon(suggestion.icon));
@@ -929,6 +1193,7 @@ export function initAgentWorkspace(studio) {
   refresh.addEventListener('click', load);
   disconnect.addEventListener('click', disconnectAgent);
   terminalButtons.forEach((button) => button.addEventListener('click', () => openHandoff(button)));
+  drawButton?.addEventListener('click', openDraw);
   stop.addEventListener('click', async () => {
     const expected = epoch;
     cancelling = true;

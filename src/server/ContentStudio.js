@@ -12,16 +12,17 @@
 import crypto from 'crypto';
 import path from 'path';
 import {
-  lstat, realpath, readFile, writeFile, rename, unlink, mkdir,
+  lstat, realpath, readFile, writeFile, rename, unlink, mkdir, rm,
 } from 'fs/promises';
 import { fileURLToPath } from 'url';
 import express from 'express';
 import { asyncHandler } from './BaseServer.js';
 import { CONTENT_DIR } from '../content/content-shared.js';
-import StudioBlocks from './StudioBlocks.js';
+import StudioBlocks, { SAMPLE_FILE } from './StudioBlocks.js';
 import StudioPages from './StudioPages.js';
 import discoverAgents from './StudioAgents.js';
 import StudioAgentBridge from './StudioAgentBridge.js';
+import describeTheme, { themeInstructions } from './StudioTheme.js';
 import StudioChanges from './StudioChanges.js';
 import localEditors from './StudioLocalEditors.js';
 import StudioSites from './StudioSites.js';
@@ -36,6 +37,9 @@ const revisionOf = (html) => crypto.createHash('sha256').update(html).digest('he
 function fail(status, message) {
   throw Object.assign(new Error(message), { status });
 }
+
+const DRAW_NAME = /^[a-z0-9]+(-[a-z0-9]+){0,7}$/;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 /**
  * Describes the author's selected block or section for the agent. Values come from the
@@ -57,7 +61,7 @@ export function describeSelection(selection) {
   return ` The author has selected ${target}${text ? ` (it begins: "${text}")` : ''}. Apply requests about "this", "the selection" or "this section" to that content.`;
 }
 
-const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-block-thumbnails.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-markdown.js', 'studio-dialog.js', 'studio-changes.js', 'studio-eds.js', 'studio-comparison.js', 'studio-sites.js', 'studio-sites.css', 'studio-developer.js', 'studio-developer-checks.js', 'studio-developer.css', 'studio-playground-runtime.js', 'studio.css'];
+const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-block-thumbnails.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-draw.js', 'studio-markdown.js', 'studio-dialog.js', 'studio-changes.js', 'studio-eds.js', 'studio-comparison.js', 'studio-sites.js', 'studio-sites.css', 'studio-developer.js', 'studio-developer-checks.js', 'studio-developer.css', 'studio-playground-runtime.js', 'studio.css'];
 
 const SHELL_HEAD = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -178,7 +182,8 @@ const SHELL = `${SHELL_HEAD}
 <form id="agent-form" class="agent-composer">
 <div id="agent-context" class="agent-context" aria-label="Context sent with your message">
 <span class="agent-chip" data-chip="page"><span data-icon="pages" aria-hidden="true"></span><code id="agent-page">No page open</code></span>
-<button id="agent-selection" type="button" class="agent-chip" data-chip="selection" aria-pressed="true" hidden></button></div>
+<button id="agent-selection" type="button" class="agent-chip" data-chip="selection" aria-pressed="true" hidden></button>
+<button id="agent-draw" type="button" class="agent-draw" data-icon="pen" data-tip="Sketch a layout and let the agent build it as a block" aria-haspopup="dialog" hidden>Draw a block</button></div>
 <label for="agent-prompt" class="sr-only">Message your agent</label>
 <textarea id="agent-prompt" name="prompt" rows="1" maxlength="16000" autocomplete="off" required placeholder="Ask to edit this page, build a block…"></textarea>
 <div class="agent-compose-actions"><label class="agent-auto" data-tip="Approve every tool request in this conversation without asking, including commands"><input id="agent-auto" type="checkbox" role="switch"><span class="agent-switch" aria-hidden="true"></span>Auto-approve</label>
@@ -235,6 +240,8 @@ export default class ContentStudio {
     this.changes = new StudioChanges(project, this.pages);
     this.eds = new StudioEds(project, this.changes);
     this.agent = new StudioAgentBridge(project.directory);
+    // Blocks the agent is building from a sketch, awaiting the author's accept or discard.
+    this.drafts = new Set();
     this.developer = new StudioDeveloper(project, this.pages);
     this.workbench = new StudioBlockWorkbench(project, { blocks: this.blocks, pages: this.pages });
     this.server.once?.('started', () => {
@@ -245,6 +252,103 @@ export default class ContentStudio {
       this.changes.auth.cancel();
       this.workbench.close();
     });
+  }
+
+  /**
+   * Starts an agent turn that builds a new block from the author's sketch. The block folder
+   * must not exist yet, so accepting or discarding the draft only ever touches its own files.
+   */
+  async draw({
+    name, notes = '', image, page, theme = false,
+  }) {
+    if (typeof theme !== 'boolean') {
+      fail(400, 'Choose whether to apply the site theme.');
+    }
+    if (typeof name !== 'string' || !DRAW_NAME.test(name) || ['header', 'footer'].includes(name)) {
+      fail(400, 'Name the block with lowercase words separated by hyphens.');
+    }
+    if (typeof notes !== 'string' || notes.length > 2000) {
+      fail(400, 'Keep notes under 2,000 characters.');
+    }
+    if (typeof image !== 'string' || image.length > 3 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(image)) {
+      fail(400, 'Attach the sketch as a PNG image.');
+    }
+    const signature = Buffer.from(image.slice(0, 16), 'base64').subarray(0, 8);
+    if (!signature.equals(PNG_SIGNATURE)) {
+      fail(400, 'Attach the sketch as a PNG image.');
+    }
+    try {
+      await lstat(path.join(this.project.directory, 'blocks', name));
+      fail(409, `A block named "${name}" already exists. Choose another name.`);
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        throw error;
+      }
+    }
+    const folder = `blocks/${name}`;
+    let context = 'Work in this Edge Delivery Services project. Keep changes local; do not commit, push or publish.'
+      + ` Build a new block named "${name}" that reproduces the layout of the attached sketch:`
+      + ' the same regions in the same order, with their alignment, relative sizes and proportions.'
+      + ' Text labels in the sketch name what each region contains (for example Title, Image, CTA button);'
+      + ' treat them as content roles, not as literal copy.'
+      + ` Create only these files: ${folder}/${name}.js exporting default function decorate(block), which turns the`
+      + ' authored rows and cells into semantic markup;'
+      + ` ${folder}/${name}.css with every rule scoped to .${name}, mobile first with a desktop breakpoint at 900px,`
+      + ' reusing the tokens and conventions in styles/styles.css and the existing blocks;'
+      + ` and ${folder}/${SAMPLE_FILE} containing exactly one authored <div class="${name}"> in EDS block markup`
+      + ' (one <div> per row, one <div> per cell) with realistic sample content for every region: headings,'
+      + ' paragraphs, links as <a href="#">, and images as <picture><img src="https://placehold.co/800x500" alt="…"></picture>'
+      + ' sized to match the sketch. Do not edit any other file, page or block, and do not run shell commands.'
+      + ' Finish with a short summary of the structure and how authors fill each row.';
+    context += theme
+      ? themeInstructions(await describeTheme(this.project.directory), name)
+      : ' Keep the styling simple and close to the sketch.';
+    if (page) {
+      await this.resolvePage(page);
+      context += ` The author is editing ${page}; do not change it.`;
+    }
+    const text = `Build the "${name}" block from my sketch.${notes.trim() ? `\n\nNotes: ${notes.trim()}` : ''}`
+      + `${theme ? '\n\nStyle: match the colors and theme of this site.' : ''}`;
+    const snapshot = this.agent.send(text, context, {
+      image,
+      draft: name,
+      approve: { kinds: ['edit', 'read', 'search', 'think'], directory: folder },
+    });
+    this.drafts.add(name);
+    return snapshot;
+  }
+
+  async decideDraft(name, decision) {
+    if (!this.drafts.has(name)) {
+      fail(404, 'This drawn block is no longer waiting for review.');
+    }
+    if (!['accept', 'discard'].includes(decision)) {
+      fail(400, 'Accept or discard the drawn block.');
+    }
+    if (this.agent.snapshot().draft === name) {
+      fail(409, 'The agent is still building this block. Wait for it to finish or stop it first.');
+    }
+    if (decision === 'accept') {
+      if (!(await this.blocks.projectBlocks()).includes(name)) {
+        fail(409, `The agent did not create blocks/${name}/${name}.js. Discard the draft or ask the agent to finish it.`);
+      }
+      this.drafts.delete(name);
+      return { name, accepted: true };
+    }
+    if ((await this.blocks.projectBlocks()).includes(name)) {
+      await this.blocks.remove(name);
+    } else {
+      // An unfinished draft folder without a block script is not listed as a project block.
+      try {
+        await rm(await this.blocks.safePath(`blocks/${name}`), { recursive: true, force: true });
+      } catch (error) {
+        if (error.code !== 'ENOENT') {
+          throw error;
+        }
+      }
+    }
+    this.drafts.delete(name);
+    return { name, discarded: true };
   }
 
   authorize(req) {
@@ -519,6 +623,12 @@ export default class ContentStudio {
     router.post('/agent/connect', mutation, json, asyncHandler(async (req, res) => {
       res.json(await this.agent.connect(req.body?.agent));
     }));
+    router.post('/agent/draw', mutation, express.json({ limit: '4mb' }), asyncHandler(async (req, res) => {
+      res.json(await this.draw(req.body || {}));
+    }));
+    router.post('/agent/draft/:name/:decision', mutation, json, asyncHandler(async (req, res) => {
+      res.json(await this.decideDraft(req.params.name, req.params.decision));
+    }));
     router.post('/agent/message', mutation, json, asyncHandler(async (req, res) => {
       let context = 'Work in this Edge Delivery Services project. Keep changes local; do not commit, push or publish.';
       if (req.body?.page) {
@@ -563,7 +673,9 @@ export default class ContentStudio {
       res.json(await this.remove(req.query.path, req.body));
     }));
     router.get('/blocks', asyncHandler(async (req, res) => {
-      res.json(await this.blocks.list(req.query.source));
+      const result = await this.blocks.list(req.query.source);
+      // Drawn blocks join the catalog only after the author accepts them.
+      res.json({ ...result, blocks: result.blocks.filter(({ name }) => !this.drafts.has(name)) });
     }));
     router.post('/blocks', mutation, json, asyncHandler(async (req, res) => {
       res.status(201).json(await this.blocks.create(String(req.body?.name || '')));

@@ -175,6 +175,8 @@ export default class StudioAgentBridge {
       cancelling: this.cancelling,
       autoApprove: this.autoApprove,
       handoff: this.handoff(),
+      images: Boolean(this.capabilities?.promptCapabilities?.image),
+      draft: this.draft || null,
       events: this.events.filter((event) => event.sequence > after),
       permissions: [...this.permissions.values()]
         .map(({ id, tool, options }) => ({ id, tool, options })),
@@ -246,6 +248,8 @@ export default class StudioAgentBridge {
       });
       if (this.autoApprove) {
         this.approvePending();
+      } else if (this.turnApproval) {
+        this.approvePending((permission) => this.inScope(permission.tool));
       }
     } else if (message.id !== undefined && message.method) {
       this.write({ id: message.id, error: { code: -32601, message: 'Client capability not supported.' } });
@@ -327,6 +331,7 @@ export default class StudioAgentBridge {
         clientInfo: { name: 'aem-studio', title: 'AEM Studio', version: '1.0.0' },
         clientCapabilities: { _meta: { 'github.com/copilot': { interactive: true } } },
       });
+      this.capabilities = initialized?.agentCapabilities || {};
       if (initialized.protocolVersion !== 1) {
         throw new Error('This agent uses an unsupported ACP protocol version.');
       }
@@ -356,23 +361,37 @@ export default class StudioAgentBridge {
     this.idleTimer.unref();
   }
 
-  send(text, context = '') {
+  /**
+   * Sends one turn. Options: image (base64 PNG shown to the agent and in the conversation),
+   * approve ({ kinds, directory }: one-time approvals for this turn only, for edits inside
+   * that project directory and the other listed kinds) and draft (a block being built).
+   */
+  send(text, context = '', { image, approve, draft } = {}) {
     if (this.state !== 'ready') {
       fail(409, 'Connect an idle agent before sending a message.');
     }
     if (typeof text !== 'string' || !text.trim() || text.length > 16000) {
       fail(400, 'Write a message of up to 16,000 characters.');
     }
+    if (image && !this.capabilities?.promptCapabilities?.image) {
+      fail(400, 'This agent cannot read images. Connect GitHub Copilot or OpenCode to draw blocks.');
+    }
     clearTimeout(this.idleTimer);
     this.state = 'working';
     this.activity = 'thinking';
     this.cancelling = false;
     this.turnTools.clear();
+    this.turnApproval = approve || null;
+    this.draft = draft || null;
     const { child } = this;
-    this.event('user', text);
+    this.event('user', text, image ? { image } : {});
+    const prompt = [{ type: 'text', text: `${context}\n\n${text}`.trim() }];
+    if (image) {
+      prompt.push({ type: 'image', mimeType: 'image/png', data: image });
+    }
     this.rpc('session/prompt', {
       sessionId: this.sessionId,
-      prompt: [{ type: 'text', text: `${context}\n\n${text}`.trim() }],
+      prompt,
     }, 10 * 60 * 1000).then((result) => {
       if (this.child !== child) {
         return;
@@ -399,6 +418,7 @@ export default class StudioAgentBridge {
       }
     }
     this.turnTools.clear();
+    this.turnApproval = null;
     this.state = 'ready';
     this.activity = null;
     this.cancelling = false;
@@ -406,7 +426,9 @@ export default class StudioAgentBridge {
     this.event('turn', stopped ? 'Stopped. Review any partial file changes.' : 'Turn complete. Review the project diff.', {
       stopReason: clip(stopReason, 40) || 'end_turn',
       files: [...files].slice(0, 50),
+      ...(this.draft ? { draft: this.draft } : {}),
     });
+    this.draft = null;
     this.touch();
   }
 
@@ -459,8 +481,33 @@ export default class StudioAgentBridge {
     return this.snapshot();
   }
 
-  approvePending() {
-    for (const permission of [...this.permissions.values()]) {
+  /**
+   * Whether a tool request matches this turn's scoped approvals. Edits must name at least
+   * one file, and every file must be inside the approved directory.
+   */
+  inScope(tool) {
+    const scope = this.turnApproval;
+    if (!scope || !scope.kinds.includes(tool?.kind)) {
+      return false;
+    }
+    if (tool.kind !== 'edit') {
+      return true;
+    }
+    const input = tool.rawInput || {};
+    const files = [
+      ...(Array.isArray(tool.locations) ? tool.locations.map((location) => location?.path) : []),
+      ...(Array.isArray(tool.content) ? tool.content.filter((entry) => entry?.type === 'diff').map((entry) => entry.path) : []),
+      input.path, input.fileName, input.file_path, input.filePath,
+    ].filter((file) => typeof file === 'string' && file);
+    const root = path.resolve(this.directory, scope.directory);
+    return files.length > 0 && files.every((file) => {
+      const relative = path.relative(root, path.resolve(this.directory, file));
+      return relative && !relative.startsWith('..') && !path.isAbsolute(relative);
+    });
+  }
+
+  approvePending(filter = () => true) {
+    for (const permission of [...this.permissions.values()].filter(filter)) {
       const allow = permission.options.find((option) => option.kind === 'allow_once');
       if (allow) {
         this.approve(permission.id, allow.optionId);
@@ -490,6 +537,8 @@ export default class StudioAgentBridge {
     this.activity = null;
     this.cancelling = false;
     this.autoApprove = false;
+    this.turnApproval = null;
+    this.draft = null;
     for (const pending of this.pending.values()) {
       pending.reject(new Error('The local agent disconnected.'));
     }

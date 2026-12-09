@@ -41,7 +41,7 @@
       <div id="agent-ended" hidden><button id="agent-reconnect">Start new conversation</button><button id="agent-terminal-ended" hidden>Continue in your terminal</button><button id="agent-choose">Choose another agent</button></div>
       <div id="agent-permissions"></div>
       <form id="agent-form">
-        <div id="agent-context"><span data-chip="page"><code id="agent-page"></code></span><button type="button" id="agent-selection" hidden></button></div>
+        <div id="agent-context"><span data-chip="page"><code id="agent-page"></code></span><button type="button" id="agent-selection" hidden></button><button type="button" id="agent-draw" hidden>Draw a block</button></div>
         <label><input id="agent-auto" type="checkbox"> Auto-approve</label><textarea id="agent-prompt"></textarea><button type="button" id="agent-stop" hidden>Stop</button><button id="agent-send">Send</button>
       </form>
     </div>
@@ -107,6 +107,7 @@
         if (request.pathname.endsWith('/connect')) {
           window.agentState.state = 'ready';
           window.agentState.agent = proposed.agent;
+          window.agentState.images = window.agentImages !== false;
           window.agentState.handoff = {
             agent: proposed.agent, sessionId: 'ses-42', directory: '/sites/demo', command: 'cd /sites/demo && copilot --resume ses-42',
           };
@@ -117,6 +118,18 @@
             { sequence: 2, type: 'assistant', text: '<img src=x onerror=bad()> Changed the page.' });
         } else if (request.pathname.endsWith('/disconnect')) {
           window.agentState.state = 'disconnected';
+        } else if (request.pathname.endsWith('/draw')) {
+          window.drawRequest = proposed;
+          window.agentState.state = 'working';
+          window.agentState.draft = proposed.name;
+          window.agentState.events.push({ sequence: 1, type: 'user', text: `Build the "${proposed.name}" block from my sketch.`, image: proposed.image });
+        } else if (request.pathname.includes('/draft/')) {
+          window.draftDecision = request.pathname;
+          if (window.draftFailure) {
+            ok = false;
+            body = { message: window.draftFailure };
+            return { ok, status: 409, async json() { return body; } };
+          }
         } else if (request.pathname.endsWith('/auto')) {
           window.agentAuto = proposed.enabled;
           window.agentState.autoApprove = proposed.enabled;
