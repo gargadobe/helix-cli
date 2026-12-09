@@ -1,6 +1,7 @@
 build
 coverage
 logs
+junit
 test
 docs
 test-results.xml

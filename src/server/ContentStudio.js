@@ -90,14 +90,14 @@ const SHELL = `<!doctype html>
 <button id="dismiss-notice" type="button" class="icon-button" data-icon="close" aria-label="Dismiss notification"></button></div>
 <div class="workspace">
 <nav class="rail" role="tablist" aria-label="Studio panels" aria-orientation="vertical">
-<button role="tab" type="button" id="tab-pages" aria-controls="panel-pages" aria-selected="false" tabindex="-1" data-icon="pages" aria-label="Pages"><span aria-hidden="true">Pages</span></button>
+<button role="tab" type="button" id="tab-pages" aria-controls="panel-pages" aria-selected="false" tabindex="-1" data-icon="pages" aria-label="Workspace"><span aria-hidden="true">Workspace</span></button>
 <button role="tab" type="button" id="tab-outline" aria-controls="panel-outline" aria-selected="true" data-icon="outline" aria-label="Outline"><span aria-hidden="true">Outline</span></button>
 <button role="tab" type="button" id="tab-blocks" aria-controls="panel-blocks" aria-selected="false" tabindex="-1" data-icon="blocks" aria-label="Blocks"><span aria-hidden="true">Blocks</span></button>
 <button role="tab" type="button" id="tab-changes" aria-controls="panel-changes" aria-selected="false" tabindex="-1" data-icon="changes" aria-label="Changes"><span aria-hidden="true">Changes</span></button>
 <button role="tab" type="button" id="tab-ai" class="ai-tab" aria-controls="panel-ai" aria-selected="false" tabindex="-1" data-icon="sparkles" data-agent-state="disconnected" aria-label="Ask AI"><span aria-hidden="true">Ask AI</span></button></nav>
 <aside class="sidebar">
 <section role="tabpanel" id="panel-pages" aria-labelledby="tab-pages" hidden>
-<div class="panel-head"><h2>Pages <span id="page-count" class="count" aria-label="Local page count"></span></h2>
+<div class="panel-head"><h2>Workspace <span id="page-count" class="count" aria-label="Local page count"></span></h2>
 <button type="button" id="page-refresh" class="icon-button" data-idle data-icon="refresh" data-tip="Refresh pages" aria-label="Refresh pages"></button>
 <button type="button" id="new-page-toggle" class="icon-button" data-icon="add" data-tip="New page" aria-label="New page" aria-expanded="false" aria-controls="new-page-form"></button></div>
 <form id="new-page-form" class="inline-form" hidden>
@@ -397,7 +397,7 @@ export default class ContentStudio {
       res.set('Content-Security-Policy', policy).type('html').send(SHELL);
     });
     for (const name of ASSET_FILES) {
-      router.get(`/${name}`, (req, res) => res.sendFile(path.join(ASSETS, name)));
+      router.get(`/${name}`, (req, res) => res.sendFile(name, { root: ASSETS }));
     }
     router.get('/session', (req, res) => res.json({
       token: this.token,
@@ -569,7 +569,7 @@ export default class ContentStudio {
       const status = missing ? 404 : error.status || 500;
       let { message } = error;
       if (missing) {
-        message = 'Local page not found. Create it in Pages, or pull existing content with aem content.';
+        message = 'Local page not found. Create it in Workspace, or pull existing content with aem content.';
       } else if (status === 500) {
         message = 'Unable to read or save local content.';
       }

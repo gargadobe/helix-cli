@@ -39,6 +39,7 @@ describe('hlx up', () => {
   beforeEach(async () => {
     deleted = clearHelixEnv();
     mockUp = sinon.createStubInstance(UpCommand);
+    mockUp.withDirectory.returnsThis();
     mockUp.withOpen.returnsThis();
     mockUp.withTLS.returnsThis();
     mockUp.withLiveReload.returnsThis();
@@ -60,7 +61,9 @@ describe('hlx up', () => {
     mockUp.withImportContent.returnsThis();
     mockUp.withLocal.returnsThis();
     mockUp.run.returnsThis();
-    cli = (await new CLI().initCommands()).withCommandExecutor('up', mockUp);
+    cli = (await new CLI().initCommands())
+      .withCommandExecutor('up', mockUp)
+      .withCommandExecutor('studio', mockUp);
   });
 
   afterEach(() => {
@@ -85,6 +88,44 @@ describe('hlx up', () => {
     await cli.run(['up', '--studio']);
     sinon.assert.calledWithExactly(mockUp.withStudio, true);
     sinon.assert.calledWithExactly(mockUp.withOpen, '/.aem/cli/studio?path=/');
+  });
+
+  it('opens Studio with a short command on an available port without stopping other servers', async () => {
+    await cli.run(['studio']);
+    sinon.assert.calledWithExactly(mockUp.withStudio, true);
+    sinon.assert.calledWithExactly(mockUp.withOpen, '/.aem/cli/studio?path=/');
+    sinon.assert.calledWithExactly(mockUp.withHttpPort, 0);
+    sinon.assert.calledWithExactly(mockUp.withKill, false);
+    sinon.assert.calledOnce(mockUp.run);
+  });
+
+  it('creates a project with the short command and preserves explicit server options', async () => {
+    await cli.run(['studio', '--new', 'my-site', '--port', '4321', '--no-open']);
+    sinon.assert.calledWithExactly(mockUp.withNew, 'my-site');
+    sinon.assert.calledWithExactly(mockUp.withStudio, true);
+    sinon.assert.calledWithExactly(mockUp.withHttpPort, 4321);
+    sinon.assert.calledWithExactly(mockUp.withOpen, false);
+  });
+
+  it('keeps the short command in Studio mode when the environment disables the up option', async () => {
+    process.env.AEM_STUDIO = 'false';
+    await cli.run(['studio']);
+    sinon.assert.calledWithExactly(mockUp.withStudio, true);
+    sinon.assert.calledWithExactly(mockUp.withOpen, '/.aem/cli/studio?path=/');
+  });
+
+  it('opens an explicit project folder and reads only that project token', async () => {
+    const root = await createTestRoot();
+    try {
+      const mockToken = `hlxtst_${new UnsecuredJWT({ email: 'test@example.com' }).encode()}`;
+      await saveSiteTokenToFile(mockToken, root);
+      await cli.run(['studio', root, '--local']);
+      sinon.assert.calledWithExactly(mockUp.withDirectory, root);
+      sinon.assert.calledWithExactly(mockUp.withSiteToken, mockToken);
+      sinon.assert.calledWithExactly(mockUp.withLocal, true);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
   });
 
   it('creates a project with the default folder when --new has no value', async () => {

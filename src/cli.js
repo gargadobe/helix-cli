@@ -119,6 +119,7 @@ export default class CLI {
           this._commands[cmd] = (await import(`./${cmd}.js`)).default();
         }
       }
+      this._commands.studio = (await import('./up.js')).default({ studio: true });
       if (!this._commands.content) {
         this._commands.content = (await import('./content/content.js')).default();
       }

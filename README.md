@@ -64,10 +64,13 @@ CLI linked as `aem`, open an existing EDS project with:
 
 ```bash
 cd /path/to/my-site
-aem up --studio
+aem studio
 ```
 
-Studio opens in the browser by default. It keeps a configured EDS content origin
+Or run `aem studio /path/to/my-site` without changing folders. The short command
+opens the browser, chooses an available local port and does not stop other servers.
+`aem up --studio` remains supported with its existing server defaults.
+Studio keeps a configured EDS content origin
 for connected preview; projects with local content but no origin use local mode.
 Use `--local` to force local-only rendering, `--no-open` to stay in the terminal,
 or `--open '/.aem/cli/studio?path=/products'` to open a particular page.
@@ -84,15 +87,15 @@ to `~/.aem/aem-studio/projects/`. Existing projects stay where they are. Registr
 records contain paths and connection metadata, not authentication tokens.
 Dashboard-started sites use separate loopback ports and stop with the CLI that
 launched them; their files and registry entries remain available to reopen.
-Pages, Outline and Content/Code changes share compact tree rows, hierarchy guides,
+Workspace, Outline and Content/Code changes share compact tree rows, hierarchy guides,
 icons and selection styling. Outline sections can collapse without editing content.
 
 If the directory is not an AEM/EDS project, the command explains how to open an
 existing project or create one. To create and immediately open a new project:
 
 ```bash
-aem up --studio --new          # creates ./my-aem-site
-aem up --studio --new my-site  # chooses a different new folder
+aem studio --new          # creates ./my-aem-site
+aem studio --new my-site  # chooses a different new folder
 ```
 
 These are alternatives, not sequential commands. `--new` downloads the pinned
@@ -100,7 +103,7 @@ official Adobe boilerplate, initializes Git, adds starter pages, navigation, and
 footer, then runs Studio inside the new project. No separate `create`, dependency
 install, or `--local` flag is needed to start authoring. Existing destinations
 are never overwritten. After stopping the server, run `cd my-site` (or
-`cd my-aem-site`) and `aem up --studio` to reopen it. Install the project's npm
+`cd my-aem-site`) and `aem studio` to reopen it. Install the project's npm
 dependencies separately when using its development tools or npm scripts.
 
 **One content convention:** both new projects and imports use `content/`, separate

@@ -14,6 +14,7 @@ import http from 'http';
 import path from 'path';
 import fs from 'fs/promises';
 import sinon from 'sinon';
+import esmock from 'esmock';
 import { HelixServer } from '../src/server/HelixServer.js';
 import ContentStudio from '../src/server/ContentStudio.js';
 import StudioAgentBridge from '../src/server/StudioAgentBridge.js';
@@ -34,8 +35,8 @@ describe('Local content Studio', () => {
   let token;
   const original = '<main><div><h1>Hello</h1><table><tr><th>Hero</th></tr><tr><td>Welcome</td></tr></table></div></main>';
 
-  async function start(enabled = true) {
-    server = new HelixServer({
+  async function start(enabled = true, Server = HelixServer) {
+    server = new Server({
       directory: root,
       log: { info() {}, debug() {} },
     }).withStudio(enabled);
@@ -330,6 +331,8 @@ describe('Local content Studio', () => {
     assert.match(response.headers.get('content-security-policy'), /script-src 'self';/);
     const html = await response.text();
     assert.match(html, /id="document"[^>]*sandbox="allow-same-origin allow-scripts"/);
+    assert.match(html, /id="tab-pages"[^>]*aria-label="Workspace"><span aria-hidden="true">Workspace<\/span>/);
+    assert.match(html, /<h2>Workspace <span id="page-count"/);
     for (const asset of ['studio.js', 'studio.css', 'studio-model.js', 'studio-blocks.js', 'studio-pages.js', 'studio-outline.js', 'studio-icons.js', 'studio-dialog.js']) {
       // eslint-disable-next-line no-await-in-loop
       const assetResponse = await fetch(`${base}/${asset}`);
@@ -339,6 +342,24 @@ describe('Local content Studio', () => {
     assert.equal(context.project.name, path.basename(root));
     assert.equal(JSON.stringify(context).includes(root), false);
     assert.equal(await (await fetch(base.replace('/.aem/cli/studio', '/about'))).text(), 'normal proxy');
+  });
+
+  it('serves allowlisted assets when installed below hidden directories', async () => {
+    const assets = path.join(root, '.local', 'lib', 'aem-cli', 'src');
+    await fs.mkdir(assets, { recursive: true });
+    await fs.writeFile(path.join(assets, 'studio.js'), '/* Packaged Studio asset. */');
+    await fs.writeFile(path.join(assets, 'unlisted.js'), '/* Not a public asset. */');
+    const InstalledStudio = await esmock('../src/server/ContentStudio.js', {
+      url: { fileURLToPath: () => assets },
+    });
+    const { HelixServer: InstalledServer } = await esmock('../src/server/HelixServer.js', {
+      '../src/server/ContentStudio.js': { default: InstalledStudio },
+    });
+    await start(true, InstalledServer);
+    const response = await fetch(`${base}/studio.js`);
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), '/* Packaged Studio asset. */');
+    assert.equal((await fetch(`${base}/unlisted.js`)).status, 404);
   });
 
   it('reads and saves only local authored content, preserving a real revision', async () => {

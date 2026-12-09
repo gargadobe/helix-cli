@@ -13,14 +13,14 @@ import path from 'path';
 import { getOrCreateLogger } from './log-common.js';
 import { getSiteTokenFromFile } from './config/config-utils.js';
 
-export default function up() {
+export default function up({ studio = false } = {}) {
   let executor;
   return {
     set executor(value) {
       executor = value;
     },
-    command: 'up',
-    description: 'Run a AEM development server',
+    command: studio ? 'studio [directory]' : 'up',
+    description: studio ? 'Open AEM Studio for local authoring' : 'Run a AEM development server',
     builder: (yargs) => {
       yargs
         .option('open', {
@@ -43,15 +43,16 @@ export default function up() {
         .option('studio', {
           describe: 'Enable the local content Studio (loopback addresses only)',
           type: 'boolean',
-          default: false,
+          default: studio,
+          hidden: studio,
         })
         .option('new', {
-          describe: 'Create a new EDS project and open Studio (requires --studio; default folder: my-aem-site)',
+          describe: `Create a new EDS project and open Studio (${studio ? '' : 'requires --studio; '}default folder: my-aem-site)`,
           type: 'string',
         })
         .option('import-content', {
           alias: 'importContent',
-          describe: 'Import missing sitemap pages into content/ without overwriting local edits (requires --studio)',
+          describe: `Import missing sitemap pages into content/ without overwriting local edits${studio ? '' : ' (requires --studio)'}`,
           type: 'boolean',
           default: false,
         })
@@ -70,7 +71,8 @@ export default function up() {
         .option('port', {
           describe: 'Start development server on port',
           type: 'int',
-          defaultDescription: '3000 (branch-derived in Git worktrees)',
+          default: studio ? 0 : undefined,
+          defaultDescription: studio ? 'an available local port' : '3000 (branch-derived in Git worktrees)',
         })
         .option('site-token', {
           alias: 'siteToken',
@@ -98,7 +100,7 @@ export default function up() {
           alias: 'stopOther',
           describe: 'Stop other AEM CLI running on the above port',
           type: 'boolean',
-          default: true,
+          default: !studio,
         })
         .option('print-index', {
           alias: 'printIndex',
@@ -153,12 +155,27 @@ export default function up() {
         })
 
         .help();
+      if (studio) {
+        yargs
+          .positional('directory', {
+            describe: 'Existing EDS project folder (defaults to the current folder)',
+            type: 'string',
+          })
+          .example('$0 studio', 'Open the current project in Studio')
+          .example('$0 studio /path/to/my-site', 'Open a project without changing folders')
+          .example('$0 studio --new my-site', 'Create a new project and open Studio');
+      }
     },
     handler: async (argv) => {
       if (!executor) {
         // eslint-disable-next-line global-require
         const UpCommand = (await import('./up.cmd.js')).default; // lazy load the handler to speed up execution time
         executor = new UpCommand(getOrCreateLogger(argv));
+      }
+      const studioEnabled = studio || argv.studio;
+      const directory = studio && argv.directory ? path.resolve(argv.directory) : process.cwd();
+      if (studio && argv.directory) {
+        executor.withDirectory(directory);
       }
 
       await executor
@@ -167,13 +184,13 @@ export default function up() {
         // only open  browser window when executable is `aem`
         // this prevents the window to be opened during integration tests
         .withOpen(path.basename(argv.$0) === 'aem'
-          ? argv.open ?? (argv.studio ? '/.aem/cli/studio?path=/' : '/')
+          ? argv.open ?? (studioEnabled ? '/.aem/cli/studio?path=/' : '/')
           : false)
         .withTLS(argv.tlsKey, argv.tlsCert)
         .withLiveReload(argv.livereload)
         .withForwardBrowserLogs(argv.forwardBrowserLogs)
         .withSiteToken(argv.siteToken
-          || (argv.new === undefined ? await getSiteTokenFromFile() : null))
+          || (argv.new === undefined ? await getSiteTokenFromFile(directory) : null))
         .withUrl(argv.url)
         .withPrintIndex(argv.printIndex)
         .withAllowInsecure(argv.allowInsecure)
@@ -183,7 +200,7 @@ export default function up() {
         .withHtmlFolder(argv.htmlFolder)
         .withHtmlMount(argv.htmlMount)
         .withPreferPlainHtml(argv.preferPlainHtml)
-        .withStudio(argv.studio)
+        .withStudio(studioEnabled)
         .withNew(argv.new)
         .withImportContent(argv.importContent)
         .withLocal(argv.local)

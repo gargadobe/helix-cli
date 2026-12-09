@@ -9,6 +9,7 @@
     "hlx": "./index.js"
   },
   "scripts": {
+    "build": "node -e \"require('node:fs').mkdirSync('build', { recursive: true })\" && npm pack --ignore-scripts --loglevel=error --pack-destination build",
     "check": "npm run lint && npm run test",
     "test": "c8 mocha",
     "test-ci-win": "mocha --reporter spec test -t 300000 --exit",

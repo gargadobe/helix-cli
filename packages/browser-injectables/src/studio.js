@@ -593,7 +593,7 @@ function clear({ welcome = true } = {}) {
   if (welcome) {
     documentFrame.srcdoc = `<!doctype html><html lang="en"><head><meta charset="utf-8">
     <link rel="stylesheet" href="${authoringStyles}"></head><body class="authoring welcome">
-    <h1>Your next page starts here.</h1><p>Open Pages to create a local page or choose an existing one.</p>
+    <h1>Your next page starts here.</h1><p>Open Workspace to create a local page or choose an existing one.</p>
     <p>Edits stay in your project. Nothing is published automatically.</p></body></html>`;
   }
   previewFrame.removeAttribute('src');
