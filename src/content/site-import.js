@@ -24,6 +24,7 @@ import { getFetch } from '../fetch-utils.js';
 import { sanitize } from '../server/StudioPages.js';
 import { CONTENT_DIR, CONTENT_IO_CONCURRENCY } from './content-shared.js';
 import { ensureGitIgnored } from './content-git.js';
+import { contentDirectory } from './studio-workspace.js';
 
 const SOURCE_FILE = '.aem-studio.json';
 const XML_LIMIT = 50 * 1024 * 1024;
@@ -51,7 +52,7 @@ async function stat(file) {
 }
 
 async function readSiteManifest(directory) {
-  const root = path.join(directory, CONTENT_DIR);
+  const root = contentDirectory(directory);
   const rootStat = await stat(root);
   if (!rootStat) {
     return null;
@@ -77,7 +78,7 @@ export async function readSiteSource(directory) {
 
 async function saveSiteManifest(directory, manifest) {
   await readSiteManifest(directory);
-  const file = path.join(directory, CONTENT_DIR, SOURCE_FILE);
+  const file = path.join(contentDirectory(directory), SOURCE_FILE);
   const temporary = `${file}.${crypto.randomBytes(8).toString('hex')}`;
   try {
     await fs.writeFile(temporary, `${JSON.stringify(manifest, null, 2)}\n`, {
@@ -201,9 +202,10 @@ function authoringHtml(html, source) {
 }
 
 async function writePage(directory, file, html) {
-  const parts = [CONTENT_DIR, ...file.split('/')];
+  const root = contentDirectory(directory);
+  const parts = [path.basename(root), ...file.split('/')];
   const name = parts.pop();
-  let parent = await fs.realpath(directory);
+  let parent = await fs.realpath(path.dirname(root));
   for (const part of parts) {
     parent = path.join(parent, part);
     // eslint-disable-next-line no-await-in-loop
@@ -285,7 +287,7 @@ function siteReader(origin, siteToken, allowInsecure) {
 
 export async function saveContentBaseline(directory, html) {
   const hash = digest(html);
-  const cache = path.join(directory, CONTENT_DIR, '.aem-studio-baselines');
+  const cache = path.join(contentDirectory(directory), '.aem-studio-baselines');
   await fs.mkdir(cache, { mode: 0o700 }).catch((error) => {
     if (error.code !== 'EEXIST') {
       throw error;
@@ -308,7 +310,7 @@ export async function readContentBaseline(directory, hash) {
   if (!/^[a-f0-9]{64}$/.test(hash || '')) {
     return null;
   }
-  const cache = path.join(directory, CONTENT_DIR, '.aem-studio-baselines');
+  const cache = path.join(contentDirectory(directory), '.aem-studio-baselines');
   const root = await stat(cache);
   if (!root || root.isSymbolicLink() || !root.isDirectory()) {
     return null;
@@ -470,13 +472,15 @@ export default async function importSiteContent({
       pages.set(file, false);
     }
   });
-  await ensureGitIgnored(directory, CONTENT_DIR);
+  if (contentDirectory(directory) === path.join(directory, CONTENT_DIR)) {
+    await ensureGitIgnored(directory, CONTENT_DIR);
+  }
   let imported = 0;
   let skipped = 0;
   const failed = [];
   await processQueue([...pages], async ([file, required]) => {
     try {
-      const existing = await stat(path.join(directory, CONTENT_DIR, file));
+      const existing = await stat(path.join(contentDirectory(directory), file));
       if (existing) {
         if (!existing.isFile() || existing.isSymbolicLink()) {
           throw Error('Local page is not a regular file.');

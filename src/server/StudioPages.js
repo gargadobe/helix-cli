@@ -15,7 +15,7 @@ import { unified } from 'unified';
 import rehypeParse from 'rehype-parse';
 import { select } from 'hast-util-select';
 import { toHtml } from 'hast-util-to-html';
-import { CONTENT_DIR } from '../content/content-shared.js';
+import { contentDirectory } from '../content/studio-workspace.js';
 
 const MAX_PAGES = 2000;
 const ACTIVE = new Set(['script', 'style', 'iframe', 'object', 'embed', 'form', 'link', 'meta', 'base']);
@@ -125,7 +125,7 @@ export default class StudioPages {
   }
 
   async files() {
-    const root = path.join(await fs.realpath(this.project.directory), CONTENT_DIR);
+    const root = contentDirectory(await fs.realpath(this.project.directory));
     try {
       if ((await fs.lstat(root)).isSymbolicLink()) {
         return [];

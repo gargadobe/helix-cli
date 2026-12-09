@@ -19,9 +19,7 @@ import { getFetch } from '../fetch-utils.js';
 import StudioPages, { sanitize } from './StudioPages.js';
 import StudioBlocksUI from './StudioBlocksUI.js';
 
-export const COLLECTION_REF = '303bac5b9680e87e802262296a255f4a782888c9';
 const REPOSITORY = 'adobe/aem-block-collection';
-const RAW = `https://raw.githubusercontent.com/${REPOSITORY}/${COLLECTION_REF}`;
 const SAMPLE_ORIGIN = 'https://main--aem-block-collection--adobe.aem.page';
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MEDIA = /^media_[0-9a-f]+\.(?:png|jpe?g|gif|webp|avif|svg)$/i;
@@ -176,7 +174,6 @@ export default class StudioBlocks {
     return blocks.filter(Boolean).sort();
   }
 
-  // eslint-disable-next-line class-methods-use-this
   summary(name, { inProject = false, inCollection = false, origin = null } = {}) {
     return {
       name,
@@ -188,7 +185,7 @@ export default class StudioBlocks {
       origin,
       system: SYSTEM.has(name),
       usage: [],
-      sourceUrl: inCollection ? `https://github.com/${REPOSITORY}/tree/${COLLECTION_REF}/blocks/${name}` : null,
+      sourceUrl: inCollection ? `https://github.com/${REPOSITORY}/tree/${this.collectionRef || 'main'}/blocks/${name}` : null,
       exampleUrl: inCollection ? `${SAMPLE_ORIGIN}/block-collection/${name}` : null,
       files: [],
       editorUrl: null,
@@ -232,14 +229,16 @@ export default class StudioBlocks {
 
   async catalog() {
     if (!this.catalogPromise) {
-      this.catalogPromise = fs.readFile(new URL('./studio-collection.json', import.meta.url), 'utf8')
+      this.catalogPromise = fetchText(`https://api.github.com/repos/${REPOSITORY}/git/trees/main?recursive=1`)
         .then((text) => {
           const catalog = JSON.parse(text);
-          if (catalog.ref !== COLLECTION_REF || catalog.repository !== REPOSITORY
-            || !Array.isArray(catalog.files)) {
+          if (!/^[0-9a-f]{40}$/.test(catalog.sha) || !Array.isArray(catalog.tree)
+            || catalog.truncated) {
             fail(502, 'The block collection catalog is incomplete.');
           }
-          return catalog.files.map((file) => ({ path: file, type: 'blob', mode: '100644' }));
+          this.collectionRef = catalog.sha;
+          return catalog.tree.filter((entry) => entry.type === 'blob' && ['100644', '100755'].includes(entry.mode))
+            .map((entry) => ({ ...entry, ref: catalog.sha }));
         }).catch((error) => {
           this.catalogPromise = null;
           throw error;
@@ -258,7 +257,10 @@ export default class StudioBlocks {
   /**
    * Lists project and collection blocks together, with local usage for each block.
    */
-  async list(source = 'all') {
+  async list(source = 'all', { refresh = false } = {}) {
+    if (refresh) {
+      this.catalogPromise = null;
+    }
     if (source === 'blocks-ui') {
       return this.listBlocksUI();
     }
@@ -287,7 +289,7 @@ export default class StudioBlocks {
       block.usage = [...(usage.get(name)?.pages || [])].sort();
       return block;
     }));
-    return { blocks, collectionError };
+    return { blocks, collectionError, collectionRef: this.collectionRef || null };
   }
 
   async hasSample(name) {
@@ -573,6 +575,8 @@ export default function decorate(block) {
       fail(400, 'Choose collection or blocks-ui as the install source.');
     }
     const catalog = await this.catalog();
+    const ref = catalog[0]?.ref;
+    const raw = `https://raw.githubusercontent.com/${REPOSITORY}/${ref}`;
     const prefix = `blocks/${name}/`;
     const entries = catalog.filter(({ path: file }) => file.startsWith(prefix));
     if (!entries.some(({ path: file }) => file === `${prefix}${name}.js`)) {
@@ -587,7 +591,8 @@ export default function decorate(block) {
       if (!catalog.some((entry) => entry.path === file)) {
         fail(422, `Collection dependency not found: ${file}`);
       }
-      const text = await fetchText(`${RAW}/${file}`);
+      const text = /\.(?:js|css|svg|json|html|md|txt)$/i.test(file)
+        ? await fetchText(`${raw}/${file}`) : await fetchMedia(`${raw}/${file}`);
       resources.set(file, text);
       destinations.set(file, file.startsWith(prefix) ? file : `${prefix}_collection/${file}`);
       if (file.endsWith('.js')) {
@@ -627,7 +632,7 @@ export default function decorate(block) {
       // eslint-disable-next-line no-await-in-loop
       await fetchResource(entry.path);
     }
-    const license = await fetchText(`${RAW}/LICENSE`);
+    const license = await fetchText(`${raw}/LICENSE`);
     const temporary = await fs.mkdtemp(path.join(blocksDirectory, `.aem-install-${name}-`));
     try {
       for (const [file, text] of resources) {
@@ -649,7 +654,7 @@ export default function decorate(block) {
         await fs.writeFile(output, rewritten);
       }
       await fs.writeFile(path.join(temporary, 'LICENSE'), license);
-      await fs.writeFile(path.join(temporary, '.aem-collection.json'), `${JSON.stringify({ repository: REPOSITORY, ref: COLLECTION_REF, name }, null, 2)}\n`);
+      await fs.writeFile(path.join(temporary, '.aem-collection.json'), `${JSON.stringify({ repository: REPOSITORY, ref, name }, null, 2)}\n`);
       await fs.mkdir(destination).catch((error) => {
         if (error.code === 'EEXIST') {
           fail(409, `Block "${name}" already exists. Project blocks are never overwritten.`);

@@ -14,6 +14,7 @@ import { isBlock, isSection } from './studio-model.js';
 import { initBlockPicker } from './studio-blocks.js';
 import { hydrateIcons, initTooltips } from './studio-icons.js';
 import { initOutline } from './studio-outline.js';
+import { initBlockVariants } from './studio-block-variants.js';
 import { initPages } from './studio-pages.js';
 import { initLayout } from './studio-layout.js';
 import { initAgentWorkspace } from './studio-agents.js';
@@ -175,7 +176,7 @@ async function mutate(url, method, body) {
 async function confirmDiscard() {
   return !dirty || dialog.confirm({
     title: 'Discard unsaved changes?',
-    description: 'Your edits have not been saved to content/. Discard them to open the version on disk, or cancel to keep editing.',
+    description: 'Your edits have not been saved to the Studio workspace. Discard them to open the version on disk, or cancel to keep editing.',
     confirmLabel: 'Discard changes',
     danger: true,
   });
@@ -212,14 +213,14 @@ function mapMedia(root, convert) {
       }
     }
     if (media.hasAttribute('srcset')) {
-      let changed = false;
+      let updated = false;
       const candidates = media.getAttribute('srcset').split(',').map((candidate) => {
         const [url, ...descriptor] = candidate.trim().split(/\s+/);
         const mapped = convert(url);
-        changed ||= mapped !== url;
+        updated ||= mapped !== url;
         return [mapped, ...descriptor].join(' ');
       });
-      if (changed) {
+      if (updated) {
         media.setAttribute('srcset', candidates.join(', '));
       }
     }
@@ -456,7 +457,7 @@ async function save() {
     dirty = false;
     updateFormatting();
     refreshPreview();
-    message('Saved locally to content/. Nothing is published.');
+    message('Saved locally to the Studio workspace. Nothing is published.');
     emit('saved');
   } catch (error) {
     message(error.message, true);
@@ -824,6 +825,7 @@ const studio = {
   mutate,
   message,
   setBusy,
+  save,
   select,
   changed,
   transaction,
@@ -874,6 +876,7 @@ async function startStudio() {
   initReset(studio);
   initChanges(studio);
   initAgentWorkspace(studio);
+  initBlockVariants(studio);
   initPages(studio);
   initOutline(studio);
   initImages(studio);

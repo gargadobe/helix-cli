@@ -26,6 +26,7 @@ import {
   readImportBaseline, readImportedContent, readContentBaseline, saveContentBaseline, fetchSiteMedia,
 } from '../content/site-import.js';
 import { localMediaFile, mediaReferences, toDaHtml } from '../content/content-media.js';
+import { contentDirectory } from '../content/studio-workspace.js';
 
 const execute = promisify(execFile);
 const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
@@ -177,7 +178,7 @@ export default class StudioChanges {
     if (await this.httpConfig()) {
       return this.httpContent();
     }
-    const directory = path.join(this.directory, 'content');
+    const directory = contentDirectory(this.directory);
     let config;
     try {
       if ((await fs.promises.lstat(directory)).isSymbolicLink()
@@ -246,7 +247,7 @@ export default class StudioChanges {
   }
 
   async httpConfig() {
-    const directory = path.join(this.directory, 'content');
+    const directory = contentDirectory(this.directory);
     const stat = await fs.promises.lstat(directory).catch((error) => {
       if (error.code === 'ENOENT') {
         return null;
@@ -274,7 +275,7 @@ export default class StudioChanges {
 
   async saveHttpConfig(config) {
     await this.httpConfig();
-    const directory = path.join(this.directory, 'content');
+    const directory = contentDirectory(this.directory);
     const temporary = path.join(directory, `${DA_CONNECTION}.${crypto.randomBytes(8).toString('hex')}`);
     try {
       await fs.promises.writeFile(temporary, `${JSON.stringify(config, null, 2)}\n`, {
@@ -296,7 +297,7 @@ export default class StudioChanges {
   }
 
   async httpContent() {
-    const directory = path.join(this.directory, 'content');
+    const directory = contentDirectory(this.directory);
     const config = await this.httpConfig();
     const pages = await this.pages.files();
     const pageNames = pages.map((page) => path.relative(directory, page.file).split(path.sep).join('/'));
@@ -448,7 +449,7 @@ export default class StudioChanges {
     if (!state.files.some((entry) => entry.path === file)) {
       throw fail(404, 'This file is not in the current change set.');
     }
-    const directory = target === 'code' ? this.directory : path.join(this.directory, 'content');
+    const directory = target === 'code' ? this.directory : contentDirectory(this.directory);
     let before = '';
     let beforeState = 'unavailable';
     let comparisonOnly = false;
@@ -551,7 +552,7 @@ export default class StudioChanges {
    * upload() sends the media DA is missing; call it before uploading the pages.
    */
   mediaResolver(client, state, { fetchSite = true } = {}) {
-    const directory = path.join(this.directory, 'content');
+    const directory = contentDirectory(this.directory);
     const plan = new Map();
     const resolve = async (daPath) => {
       const file = await localMediaFile(directory, daPath);
@@ -671,7 +672,7 @@ export default class StudioChanges {
       // eslint-disable-next-line no-await-in-loop
       const remoteHash = remote ? digest(Buffer.from(await remote.arrayBuffer())) : null;
       // eslint-disable-next-line no-await-in-loop
-      const local = await this.local(path.join(this.directory, 'content'), file.path);
+      const local = await this.local(contentDirectory(this.directory), file.path);
       if ((local === null ? null : digest(local)) !== file.hash) {
         throw fail(409, 'Local content changed after review. Refresh and review it again.');
       }
@@ -728,7 +729,7 @@ export default class StudioChanges {
     if ((await this.content()).revision !== state.revision) {
       throw fail(409, 'Content changed during sign-in. Refresh Changes and review it again.');
     }
-    const directory = path.join(this.directory, 'content');
+    const directory = contentDirectory(this.directory);
     const client = new DaClient(token);
     // Local media is published with the content files themselves; nothing extra is uploaded.
     const { available } = this.mediaResolver(client, state, { fetchSite: false });

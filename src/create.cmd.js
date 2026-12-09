@@ -91,7 +91,8 @@ export default class CreateCommand extends AbstractCommand {
       const intro = `# ${name}\n\nCreated from adobe/aem-boilerplate at ${BOILERPLATE_REF}.\n\n`
         + '## Local development\n\nWith the CLI that created this project available as `aem`:\n\n'
         + '```sh\naem up --studio\n```\n\n'
-        + `Edit local pages in \`${CONTENT_DIR}/\`. No dependency install is needed to start Studio.\n`
+        + 'Studio keeps local content in `~/.aem/aem-studio/workspaces/`, separate from this code repository.\n'
+        + 'Existing `content/` is migrated on first open. No dependency install is needed to start Studio.\n'
         + 'For npm scripts and development tools, run `npm install`, then `npm run studio`.\n'
         + '`npm run dev` opens the site without Studio.\n'
         + 'No GitHub repository, authoring connection or published site is created automatically.\n'

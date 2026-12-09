@@ -441,6 +441,13 @@ export function initAgentWorkspace(studio) {
       // eslint-disable-next-line no-use-before-define
       card.append(draftControls(event.draft));
     }
+    if (event.experiment) {
+      const compare = element('button', 'small primary', 'Compare variants');
+      compare.type = 'button';
+      compare.prepend(icon('eye'));
+      compare.addEventListener('click', () => studio.emit('block-variants', { id: event.experiment }));
+      card.append(compare);
+    }
     const tools = element('div', 'tools');
     const review = element('button', 'small', 'Review changes');
     review.type = 'button';
@@ -1224,6 +1231,31 @@ export function initAgentWorkspace(studio) {
       showError(error);
     }
   };
+
+  studio.on('variant-generate', async ({ body, resolve, reject }) => {
+    if (state !== 'ready' || pendingApprovals) {
+      reject(new Error('Connect an idle AI assistant, then try creating the variant again.'));
+      return;
+    }
+    const expected = epoch;
+    state = 'working';
+    activity = 'thinking';
+    syncView();
+    try {
+      const snapshot = await action('variant', body);
+      await render(snapshot, expected);
+      resolve(snapshot.experiment);
+      scrollToEnd();
+      poll();
+    } catch (error) {
+      if (expected === epoch) {
+        state = 'ready';
+        syncView();
+        poll();
+      }
+      reject(error);
+    }
+  });
 
   renderSuggestions();
   syncContext();

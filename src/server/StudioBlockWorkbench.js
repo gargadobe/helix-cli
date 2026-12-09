@@ -19,6 +19,7 @@ import { unified } from 'unified';
 import rehypeParse from 'rehype-parse';
 import { select } from 'hast-util-select';
 import { toHtml } from 'hast-util-to-html';
+import { contentDirectory, studioHome } from '../content/studio-workspace.js';
 import StudioBlocks from './StudioBlocks.js';
 import StudioPages, { blockOf, sanitize } from './StudioPages.js';
 
@@ -173,7 +174,7 @@ export default class StudioBlockWorkbench {
   constructor(project, {
     blocks = new StudioBlocks(project),
     pages = new StudioPages(project),
-    cacheDirectory = path.join(os.homedir(), '.aem', 'aem-studio'),
+    cacheDirectory = path.join(studioHome(), 'workspaces'),
     browserPath,
   } = {}) {
     this.project = project;
@@ -214,16 +215,22 @@ export default class StudioBlockWorkbench {
     let bytes = 0;
     let count = 0;
     let truncated = installed.length > 500;
-    const root = await fs.realpath(this.project.directory);
+    const root = contentDirectory(await fs.realpath(this.project.directory));
     const files = await this.pages.files();
     for (const { file, path: page } of files) {
       // Use the scanner's inventory, but bound reads and reject linked path components.
       const relative = path.relative(root, file);
       if (relative.startsWith('..') || path.isAbsolute(relative)) {
-        fail(403, 'Authored samples must be inside this project.');
+        fail(403, 'Authored samples must be inside this project workspace.');
       }
-      // eslint-disable-next-line no-await-in-loop
-      const safe = await this.blocks.safePath(relative.split(path.sep).join('/'));
+      let safe = root;
+      for (const segment of relative.split(path.sep)) {
+        safe = path.join(safe, segment);
+        // eslint-disable-next-line no-await-in-loop
+        if ((await fs.lstat(safe)).isSymbolicLink()) {
+          fail(403, 'Authored samples cannot contain symbolic links.');
+        }
+      }
       // eslint-disable-next-line no-await-in-loop
       const data = await readFile(safe, 2 * 1024 * 1024);
       bytes += data.length;
@@ -302,10 +309,14 @@ export default class StudioBlockWorkbench {
    * A nonempty variant replaces only the variant classes.
    */
   async render(body) {
-    const sample = await this.resolve(body);
+    return this.renderSample(await this.resolve(body));
+  }
+
+  async renderSample(sample, { blockBase = `/blocks/${sample.name}` } = {}) {
     const styles = ['styles/styles.css', 'styles/lazy-styles.css', `blocks/${sample.name}/${sample.name}.css`];
     const found = await Promise.all(styles.map(async (file) => (
-      (await this.localFile(file)) ? file : null
+      ((file.startsWith('blocks/') && blockBase !== `/blocks/${sample.name}`)
+        || await this.localFile(file)) ? file : null
     )));
     const helpers = !!(await this.localFile('scripts/aem.js'));
     const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; font-src 'self' https: data:; connect-src 'self'; media-src 'self' https:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'";
@@ -314,9 +325,9 @@ export default class StudioBlockWorkbench {
 <meta http-equiv="Content-Security-Policy" content="${escape(csp)}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escape(sample.name)} — project playground</title>
-${found.filter(Boolean).map((file) => `<link rel="stylesheet" href="/${file}">`).join('\n')}
+${found.filter(Boolean).map((file) => `<link rel="stylesheet" href="${escape(file.startsWith('blocks/') ? `${blockBase}/${sample.name}.css` : `/${file}`)}">`).join('\n')}
 <script type="module" src="/.aem/cli/studio/studio-playground-runtime.js"></script>
-</head><body class="appear" data-block-name="${escape(sample.name)}" data-request-id="${escape(sample.requestId)}" data-aem-helpers="${helpers}">
+</head><body class="appear" data-block-name="${escape(sample.name)}" data-block-module="${escape(`${blockBase}/${sample.name}.js`)}" data-request-id="${escape(sample.requestId)}" data-aem-helpers="${helpers}">
 <p id="aem-studio-playground-status" role="status">Loading ${escape(sample.name)}${sample.starter ? ' starter' : ''}…</p>
 <main><div>${sample.html}</div></main></body></html>`;
   }

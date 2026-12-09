@@ -285,7 +285,7 @@ export function initImages(studio) {
     bar.setAttribute('role', 'toolbar');
     bar.setAttribute('aria-label', 'Image');
     bar.hidden = true;
-    for (const [kind, label, name] of [['replace', 'Replace', 'image'], ['alt', 'Alt text', 'text'], ['remove', 'Remove', 'delete']]) {
+    [['replace', 'Replace', 'image'], ['alt', 'Alt text', 'text'], ['remove', 'Remove', 'delete']].forEach(([kind, label, name]) => {
       const control = doc.createElement('button');
       control.type = 'button';
       control.dataset.imageAction = kind;
@@ -307,7 +307,7 @@ export function initImages(studio) {
         }
       });
       bar.append(control);
-    }
+    });
     doc.documentElement.append(bar);
     doc.addEventListener('click', (event) => {
       if (bar.contains(event.target)) {

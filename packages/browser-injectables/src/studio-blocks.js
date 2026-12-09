@@ -494,6 +494,16 @@ export function initBlockPicker(studio) {
   let loaded = 0;
   const render = () => {
     const query = search.value.trim().toLowerCase();
+    const counts = {
+      all: blocks.length,
+      project: blocks.filter((block) => block.inProject).length,
+      collection: blocks.filter((block) => block.inCollection).length,
+    };
+    document.querySelectorAll('#block-filter button').forEach((entry) => {
+      const button = entry;
+      const labels = { all: 'All', project: 'Project', collection: 'AEM collection' };
+      button.textContent = `${labels[button.dataset.filter]} (${counts[button.dataset.filter]})`;
+    });
     const matches = (block) => (filter === 'all'
       || (filter === 'project' && block.inProject)
       || (filter === 'collection' && block.inCollection))
@@ -605,7 +615,7 @@ export function initBlockPicker(studio) {
     }
   };
 
-  const load = async () => {
+  const load = async ({ refresh = false } = {}) => {
     generation += 1;
     const current = generation;
     say('Loading blocks…');
@@ -619,14 +629,16 @@ export function initBlockPicker(studio) {
       loaded = current;
       render();
       say(`${blocks.length} in project · Checking Adobe collection…`);
-      const result = await studio.request(`${studio.route}/blocks`);
+      const result = await studio.request(`${studio.route}/blocks${refresh ? '?refresh=true' : ''}`);
       if (current !== generation) {
         return;
       }
       ({ blocks, collectionError } = result);
       render();
       const installed = blocks.filter((block) => block.inProject).length;
-      say(`${installed} in project · ${blocks.length - installed} in collection${collectionError ? `. ${collectionError}` : ''}`);
+      const collection = blocks.filter((block) => block.inCollection).length;
+      const available = blocks.filter((block) => block.inCollection && !block.inProject).length;
+      say(`${installed} in project · ${collection} in Adobe collection (${available} not installed)${collectionError ? `. ${collectionError}` : ''}`);
     } catch (error) {
       if (current === generation) {
         say(`${error.message} Use Refresh to retry.`);
@@ -657,12 +669,12 @@ export function initBlockPicker(studio) {
       render();
     });
   });
-  refreshButton.addEventListener('click', load);
+  refreshButton.addEventListener('click', () => load({ refresh: true }));
   search.addEventListener('input', render);
   studio.on('select', describeTarget);
   studio.on('page', describeTarget);
   studio.on('change', describeTarget);
-  studio.on('saved', load);
-  studio.on('project-changed', load);
+  studio.on('saved', () => load());
+  studio.on('project-changed', () => load());
   load();
 }

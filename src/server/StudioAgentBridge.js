@@ -177,6 +177,7 @@ export default class StudioAgentBridge {
       handoff: this.handoff(),
       images: Boolean(this.capabilities?.promptCapabilities?.image),
       draft: this.draft || null,
+      experiment: this.experiment || null,
       events: this.events.filter((event) => event.sequence > after),
       permissions: [...this.permissions.values()]
         .map(({ id, tool, options }) => ({ id, tool, options })),
@@ -246,7 +247,10 @@ export default class StudioAgentBridge {
         // Never offer persistent changes to a customer's CLI permission configuration.
         options: (params.options || []).filter((option) => ['allow_once', 'reject_once'].includes(option.kind)),
       });
-      if (this.autoApprove) {
+      if (this.turnApproval?.restrict && ['edit', 'delete', 'move'].includes(params.toolCall?.kind)
+        && !this.inScope(params.toolCall)) {
+        this.approve(id, null);
+      } else if (this.autoApprove && !this.turnApproval?.restrict) {
         this.approvePending();
       } else if (this.turnApproval) {
         this.approvePending((permission) => this.inScope(permission.tool));
@@ -366,7 +370,9 @@ export default class StudioAgentBridge {
    * approve ({ kinds, directory }: one-time approvals for this turn only, for edits inside
    * that project directory and the other listed kinds) and draft (a block being built).
    */
-  send(text, context = '', { image, approve, draft } = {}) {
+  send(text, context = '', {
+    image, approve, draft, experiment,
+  } = {}) {
     if (this.state !== 'ready') {
       fail(409, 'Connect an idle agent before sending a message.');
     }
@@ -383,6 +389,7 @@ export default class StudioAgentBridge {
     this.turnTools.clear();
     this.turnApproval = approve || null;
     this.draft = draft || null;
+    this.experiment = experiment || null;
     const { child } = this;
     this.event('user', text, image ? { image } : {});
     const prompt = [{ type: 'text', text: `${context}\n\n${text}`.trim() }];
@@ -427,8 +434,10 @@ export default class StudioAgentBridge {
       stopReason: clip(stopReason, 40) || 'end_turn',
       files: [...files].slice(0, 50),
       ...(this.draft ? { draft: this.draft } : {}),
+      ...(this.experiment ? { experiment: this.experiment } : {}),
     });
     this.draft = null;
+    this.experiment = null;
     this.touch();
   }
 
@@ -508,6 +517,10 @@ export default class StudioAgentBridge {
 
   approvePending(filter = () => true) {
     for (const permission of [...this.permissions.values()].filter(filter)) {
+      if (this.turnApproval?.restrict && !this.inScope(permission.tool)) {
+        // eslint-disable-next-line no-continue
+        continue;
+      }
       const allow = permission.options.find((option) => option.kind === 'allow_once');
       if (allow) {
         this.approve(permission.id, allow.optionId);
@@ -539,6 +552,7 @@ export default class StudioAgentBridge {
     this.autoApprove = false;
     this.turnApproval = null;
     this.draft = null;
+    this.experiment = null;
     for (const pending of this.pending.values()) {
       pending.reject(new Error('The local agent disconnected.'));
     }

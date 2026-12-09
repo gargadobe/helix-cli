@@ -28,6 +28,7 @@ import { getSiteTokenFromFile, saveSiteTokenToFile } from '../src/config/config-
 import CloneCommand from '../src/content/clone.cmd.js';
 import { DaClient } from '../src/content/da-api.js';
 import { createTestRoot } from './utils.js';
+import { contentDirectory } from '../src/content/studio-workspace.js';
 
 const xml = (paths) => `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${paths.map((value) => `<url><loc>${value}</loc></url>`).join('')}</urlset>`;
 const page = (title) => `<div><h1>${title}</h1><div class="cards"><div><div><p>Editable card</p></div></div></div></div>`;
@@ -42,7 +43,7 @@ describe('Existing EDS sitemap content import', () => {
   const log = {
     info() {}, warn() {}, debug() {}, error() {}, trace() {},
   };
-  const file = (name) => path.join(root, 'content', name);
+  const file = (name) => path.join(contentDirectory(root), name);
   const read = (name) => fs.promises.readFile(file(name), 'utf8');
   const run = () => importSiteContent({ directory: root, source, log });
 

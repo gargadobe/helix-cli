@@ -87,6 +87,8 @@ Switching sites checks for unsaved edits before leaving the current workspace.
 The private site registry lives in `~/.aem/aem-studio/sites/`; new projects default
 to `~/.aem/aem-studio/projects/`. Existing projects stay where they are. Registry
 records contain paths and connection metadata, not authentication tokens.
+Missing project folders are hidden from the dashboard; their saved records and
+workspace content are kept in case the folder becomes available again.
 Dashboard-started sites use separate loopback ports and stop with the CLI that
 launched them; their files and registry entries remain available to reopen.
 Workspace, Outline and Content/Code changes share compact tree rows, hierarchy guides,
@@ -107,21 +109,32 @@ are never overwritten. After stopping the server, run `cd my-site` (or
 `cd my-aem-site`) and `aem studio` to reopen it. Install the project's npm
 dependencies separately when using its development tools or npm scripts.
 
-**One content convention:** both new projects and imports use `content/`, separate
-from the site's code:
+**Code stays in your EDS repository; content stays in Studio.** Each opened
+repository has a private workspace keyed by its canonical local path:
 
 ```text
-my-site/
+/path/to/my-site/
   blocks/
   scripts/
   styles/
+~/.aem/aem-studio/workspaces/<project-id>/
+  project.json
   content/
     index.html
 ```
 
-For an existing EDS site without `content/`, `aem up --studio` automatically reads
+`project.json` identifies the original code repository; Studio does not clone or
+relocate it. On first open, an existing untracked `content/` directory is moved
+into the workspace, including local edits, import baselines, media and any nested
+content Git history. Conflicting content folders or code-tracked content stop
+migration without overwriting either copy. No content symlink or Studio ignore
+entry is added to the code repository. Subsequent content edits leave code Git
+status unchanged. The `aem content` commands also use this workspace after onboarding;
+repositories not opened in Studio retain their existing `content/` workflow.
+
+For an existing EDS site without local content, `aem up --studio` automatically reads
 the site's sitemap (including nested sitemap indexes), downloads undecorated
-`.plain.html` pages over HTTP, and stores editable documents under `content/`.
+`.plain.html` pages over HTTP, and stores editable documents in the workspace's `content/`.
 This is the same workflow for DA-backed sites and sites with other content sources:
 Studio does not clone the DA repository, create a content Git repository, download
 all DA assets, or require DA sign-in to import public pages. It uses
@@ -135,7 +148,7 @@ aem up --studio --url https://your-existing-site.example
 
 An HTTP 401 starts the existing EDS browser sign-in through Adobe/Okta, using the
 running local server for the state-checked callback. The Helix site token is saved
-privately to this project's `.hlx/.hlx-token`, excluded from Git, and reused for
+privately to the workspace's `.hlx/.hlx-token`, outside the code repository, and reused for
 sitemap, page, and preview requests. Expired tokens trigger sign-in again.
 `--no-open` prints the local sign-in URL instead of opening a browser. Tokens are
 never stored in imported HTML or the import-source record.
@@ -144,11 +157,11 @@ This authenticates EDS content access, not an application's separate login or
 session cookies. Cross-origin sign-in redirects and full login pages are reported
 instead of being copied into editable documents.
 
-The source is remembered in `content/.aem-studio.json`. Subsequent starts reuse
+The source is remembered in the workspace's `content/.aem-studio.json`. Subsequent starts reuse
 the local documents without another import. To discover additional pages or retry
 failed downloads, run `aem up --studio --import-content`; existing local pages are
-never replaced or deleted. Imported content is excluded from the site's code Git
-repository. Local `content/` pages and project JS/CSS take precedence over the
+never replaced or deleted. Imported content is stored outside the site's code Git
+repository. Workspace content pages and project JS/CSS take precedence over the
 remote origin; resources not available locally can still fall back to it.
 
 This imports EDS page structure, not the browser's decorated DOM or scripts.
@@ -261,10 +274,24 @@ Ctrl Y or Command/Ctrl Shift Z to redo. Formatting tools show the current
 selection's bold, italic and list state, and **Clear formatting** removes inline
 formatting without removing text. Headings keep the weight defined by their text
 style rather than adding inline CSS. The block catalog combines project code
-with a bundled inventory of the pinned Adobe block collection. Installing code
-and downloading sample content require network; installed project blocks can
-be reused offline. Collection code includes provenance and its license, and
-shared helpers do not replace the project's runtime.
+with the current Adobe block collection fetched from GitHub. **Refresh collection**
+explicitly reloads the remote inventory. Counts distinguish all collection blocks
+from those not yet installed; installed blocks can appear in both sources.
+Catalog discovery, installation and sample downloads require network; installed
+project blocks can be reused offline. Each installation uses the fetched catalog's
+exact revision, includes provenance and its license, and does not replace the
+project's runtime with shared helpers.
+
+Use the sparkle action on an Outline block to **create and compare AI variants**.
+Connect a local assistant, describe an alternative, then compare actual rendered
+desktop or mobile previews against the current local code using the same authored
+content. Each alternative and its original JS/CSS snapshot live under
+`~/.aem/aem-studio/workspaces/<project-id>/variants/`, outside the EDS repository.
+A preview-only file overlay resolves the chosen version without symlinks or
+changes to active code. **Finalize version** replaces only that block's shared
+JS/CSS locally, affecting every use of the block; nothing is published. Saved
+versions remain available after finalization: apply another version, create more,
+or **Restore original**. Studio refuses to overwrite intervening local edits.
 
 #### Developer workspace (hidden preview)
 

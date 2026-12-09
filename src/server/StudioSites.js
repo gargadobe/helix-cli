@@ -16,6 +16,7 @@ import fs from 'fs/promises';
 import { fork } from 'child_process';
 import { fileURLToPath } from 'url';
 import { readSiteSource, siteOrigin } from '../content/site-import.js';
+import { contentDirectory, studioHome, workspaceDirectory } from '../content/studio-workspace.js';
 
 const ROUTE = '/.aem/cli/studio';
 const WORKER = fileURLToPath(new URL('./StudioSiteWorker.js', import.meta.url));
@@ -106,7 +107,7 @@ function launchWorker(options, created, started) {
 
 export default class StudioSites {
   constructor(project, server, {
-    directory = path.join(os.homedir(), '.aem', 'aem-studio'),
+    directory = studioHome(),
     launch = launchWorker,
     launcher = false,
   } = {}) {
@@ -148,6 +149,7 @@ export default class StudioSites {
       id,
       name: path.basename(directory),
       directory,
+      workspace: workspaceDirectory(directory),
       source: old.source || null,
       url: old.url || null,
       lastOpened: new Date().toISOString(),
@@ -228,6 +230,9 @@ export default class StudioSites {
         return null;
       }
       const available = !!(await exists(record.directory))?.isDirectory();
+      if (!available) {
+        return null;
+      }
       return {
         ...record,
         current: record.id === this.id,
@@ -306,10 +311,11 @@ export default class StudioSites {
         fail(404, 'The project folder is missing or is not a directory.');
       }
       directory = await fs.realpath(directory);
-      const [runtime, legacy, head, content, git] = await Promise.all(
-        ['scripts/aem.js', 'scripts/lib-franklin.js', 'head.html', 'content', '.git']
+      const [runtime, legacy, head, git] = await Promise.all(
+        ['scripts/aem.js', 'scripts/lib-franklin.js', 'head.html', '.git']
           .map((name) => exists(path.join(directory, name))),
       );
+      const content = await exists(contentDirectory(directory));
       if ((!runtime && !legacy && !(head && content)) || !git) {
         fail(400, 'Choose an EDS code project with a local Git repository. This action does not clone code.');
       }

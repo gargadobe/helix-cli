@@ -12,9 +12,10 @@
 import assert from 'assert';
 import path from 'path';
 import fs from 'fs/promises';
-import StudioBlocks, { COLLECTION_REF } from '../src/server/StudioBlocks.js';
+import StudioBlocks from '../src/server/StudioBlocks.js';
 import { Nock, createTestRoot } from './utils.js';
 
+const COLLECTION_REF = '303bac5b9680e87e802262296a255f4a782888c9';
 const RAW = `/adobe/aem-block-collection/${COLLECTION_REF}`;
 const files = [
   'blocks/accordion/accordion.js', 'blocks/accordion/accordion.css',
@@ -27,7 +28,10 @@ describe('Studio block catalog', () => {
   let nock;
 
   function catalog() {
-    blocks.catalogPromise = Promise.resolve(files.map((file) => ({ path: file, type: 'blob', mode: '100644' })));
+    blocks.collectionRef = COLLECTION_REF;
+    blocks.catalogPromise = Promise.resolve(files.map((file) => ({
+      path: file, type: 'blob', mode: '100644', ref: COLLECTION_REF,
+    })));
   }
 
   beforeEach(async () => {
@@ -53,7 +57,7 @@ describe('Studio block catalog', () => {
     assert.match(sample.html, /class="custom"/);
   });
 
-  it('lists the collection alongside installation status and caches the pinned catalog', async () => {
+  it('lists the collection alongside installation status and caches the fetched catalog', async () => {
     catalog();
     await fs.mkdir(path.join(root, 'blocks/accordion'));
     await fs.writeFile(path.join(root, 'blocks/accordion/accordion.js'), 'Local accordion');
@@ -62,12 +66,18 @@ describe('Studio block catalog', () => {
     await blocks.list('collection');
   });
 
-  it('discovers the bundled pinned collection without network access', async () => {
+  it('discovers the remote collection and caches its exact revision', async () => {
+    nock('https://api.github.com')
+      .get('/repos/adobe/aem-block-collection/git/trees/main?recursive=1')
+      .reply(200, {
+        sha: COLLECTION_REF,
+        truncated: false,
+        tree: files.map((file) => ({ path: file, type: 'blob', mode: '100644' })),
+      });
     const result = await blocks.list('collection');
     assert.equal(result.collectionError, null);
     assert.deepEqual(result.blocks.map(({ name }) => name), [
-      'accordion', 'cards', 'carousel', 'columns', 'embed', 'footer', 'form', 'fragment',
-      'header', 'hero', 'modal', 'quote', 'search', 'table', 'tabs', 'video',
+      'accordion', 'carousel',
     ]);
     assert.match(result.blocks[0].sourceUrl, new RegExp(COLLECTION_REF));
     assert.strictEqual(await blocks.catalog(), await blocks.catalog());

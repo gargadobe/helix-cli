@@ -11,6 +11,7 @@
  */
 import crypto from 'crypto';
 import path from 'path';
+import { contentDirectory } from '../content/studio-workspace.js';
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
@@ -112,9 +113,9 @@ export default class StudioEds {
       if (!entry) {
         throw fail(404, 'Open an existing local page before using EDS delivery.');
       }
-      const relative = path.relative(path.join(this.project.directory, 'content'), entry.file)
+      const relative = path.relative(contentDirectory(this.project.directory), entry.file)
         .split(path.sep).join('/');
-      const current = await this.changes.local(path.join(this.project.directory, 'content'), relative);
+      const current = await this.changes.local(contentDirectory(this.project.directory), relative);
       if (current === null || digest(current) !== body.revision) {
         throw fail(409, 'The saved page changed. Reload and review it before using EDS delivery.');
       }
@@ -129,7 +130,7 @@ export default class StudioEds {
       await this.request(target, 'preview', body.path, token);
       previewed = true;
       if (operation === 'publish') {
-        const latest = await this.changes.local(path.join(this.project.directory, 'content'), relative);
+        const latest = await this.changes.local(contentDirectory(this.project.directory), relative);
         if (latest === null || digest(latest) !== body.revision) {
           throw fail(409, 'The local page changed during preview. Push and review its changes before publishing live.');
         }

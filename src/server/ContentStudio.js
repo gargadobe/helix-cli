@@ -17,7 +17,7 @@ import {
 import { fileURLToPath } from 'url';
 import express from 'express';
 import { asyncHandler } from './BaseServer.js';
-import { CONTENT_DIR } from '../content/content-shared.js';
+import { contentDirectory } from '../content/studio-workspace.js';
 import StudioBlocks, { SAMPLE_FILE } from './StudioBlocks.js';
 import StudioPages from './StudioPages.js';
 import discoverAgents from './StudioAgents.js';
@@ -29,6 +29,7 @@ import StudioSites from './StudioSites.js';
 import StudioEds from './StudioEds.js';
 import StudioDeveloper from './StudioDeveloper.js';
 import StudioBlockWorkbench from './StudioBlockWorkbench.js';
+import StudioBlockVariants from './StudioBlockVariants.js';
 import StudioReset from './StudioReset.js';
 
 const ROUTE = '/.aem/cli/studio';
@@ -86,7 +87,7 @@ export function describeSelection(selection) {
   return ` The author has selected ${target}${text ? ` (it begins: "${text}")` : ''}. Apply requests about "this", "the selection" or "this section" to that content.`;
 }
 
-const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-block-thumbnails.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-draw.js', 'studio-markdown.js', 'studio-dialog.js', 'studio-changes.js', 'studio-eds.js', 'studio-reset.js', 'studio-images.js', 'studio-comparison.js', 'studio-sites.js', 'studio-sites.css', 'studio-developer.js', 'studio-developer-checks.js', 'studio-developer.css', 'studio-playground-runtime.js', 'studio.css'];
+const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-block-variants.js', 'studio-block-thumbnails.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-draw.js', 'studio-markdown.js', 'studio-dialog.js', 'studio-changes.js', 'studio-eds.js', 'studio-reset.js', 'studio-images.js', 'studio-comparison.js', 'studio-sites.js', 'studio-sites.css', 'studio-developer.js', 'studio-developer-checks.js', 'studio-developer.css', 'studio-playground-runtime.js', 'studio.css'];
 
 const SHELL_HEAD = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -156,7 +157,7 @@ const SHELL = `${SHELL_HEAD}
 <section role="tabpanel" id="panel-blocks" aria-labelledby="tab-blocks" hidden>
 <div class="panel-head"><h2>Blocks</h2>
 <button type="button" id="new-block-toggle" class="icon-button" data-icon="add" data-tip="New block" aria-label="New block" aria-expanded="false" aria-controls="new-block-form"></button>
-<button id="block-refresh" type="button" class="icon-button" data-icon="refresh" data-tip="Refresh catalog" aria-label="Refresh catalog"></button></div>
+<button id="block-refresh" type="button" class="small with-text" data-icon="refresh" aria-label="Refresh collection from GitHub">Refresh collection</button></div>
 <form id="new-block-form" class="inline-form" hidden>
 <label for="new-block-name">New block name</label>
 <input id="new-block-name" placeholder="promo-banner" pattern="[a-z0-9]+(-[a-z0-9]+)*" required spellcheck="false">
@@ -273,6 +274,7 @@ export default class ContentStudio {
     this.drafts = new Set();
     this.developer = new StudioDeveloper(project, this.pages);
     this.workbench = new StudioBlockWorkbench(project, { blocks: this.blocks, pages: this.pages });
+    this.variants = new StudioBlockVariants(project, this.workbench, this.agent);
     this.server.once?.('started', () => {
       this.sites.registerCurrent().catch((error) => this.server.log.warn?.(`Studio site registry: ${error.message}`));
     });
@@ -411,9 +413,10 @@ export default class ContentStudio {
       segments.push('index');
     }
     segments[segments.length - 1] += '.html';
-    let file = await realpath(this.project.directory);
+    const root = contentDirectory(this.project.directory);
+    let file = await realpath(path.dirname(root));
     // Reject symlinks at every level, including content/, for both reads and writes.
-    for (const [index, segment] of [CONTENT_DIR, ...segments].entries()) {
+    for (const [index, segment] of [path.basename(root), ...segments].entries()) {
       file = path.join(file, segment);
       let stat;
       try {
@@ -639,6 +642,26 @@ export default class ContentStudio {
     router.get('/developer/playground', asyncHandler(async (req, res) => {
       res.type('html').send(await this.workbench.render(req.query));
     }));
+    router.get('/variants', asyncHandler(async (req, res) => {
+      res.set('Cache-Control', 'no-store').json(await this.variants.list(req.query.name));
+    }));
+    router.get('/variants/:id', asyncHandler(async (req, res) => {
+      res.set('Cache-Control', 'no-store').json(await this.variants.refresh(await this.variants.record(req.params.id)));
+    }));
+    router.get('/variants/:id/preview', asyncHandler(async (req, res) => {
+      res.set('Cache-Control', 'no-store').type('html').send(await this.variants.preview(req.params.id, req.query));
+    }));
+    router.get('/variants/:id/files/*file', asyncHandler(async (req, res) => {
+      const file = await this.variants.file(req.params.id, req.params.file.join('/'));
+      res.set('Cache-Control', 'no-store').sendFile(file, { dotfiles: 'allow' });
+    }));
+    router.get('/variants/:id/original/*file', asyncHandler(async (req, res) => {
+      const file = await this.variants.file(req.params.id, req.params.file.join('/'), 'original');
+      res.set('Cache-Control', 'no-store').sendFile(file, { dotfiles: 'allow' });
+    }));
+    router.post('/variants/:id/finalize', mutation, json, asyncHandler(async (req, res) => {
+      res.json(await this.variants.finalize(req.params.id, req.body));
+    }));
     router.get('/eds', (req, res) => res.json(this.eds.configuration()));
     router.post('/eds/:action', mutation, json, asyncHandler(async (req, res) => {
       res.json(await this.eds.run(req.params.action, req.body));
@@ -705,6 +728,9 @@ export default class ContentStudio {
     router.post('/agent/draw', mutation, express.json({ limit: '4mb' }), asyncHandler(async (req, res) => {
       res.json(await this.draw(req.body || {}));
     }));
+    router.post('/agent/variant', mutation, json, asyncHandler(async (req, res) => {
+      res.json(await this.variants.generate(req.body || {}));
+    }));
     router.post('/agent/draft/:name/:decision', mutation, json, asyncHandler(async (req, res) => {
       res.json(await this.decideDraft(req.params.name, req.params.decision));
     }));
@@ -712,7 +738,7 @@ export default class ContentStudio {
       let context = 'Work in this Edge Delivery Services project. Keep changes local; do not commit, push or publish.';
       if (req.body?.page) {
         const file = await this.resolvePage(req.body.page);
-        context += ` The current Studio page is ${req.body.page}, authored in ${path.relative(this.project.directory, file)}. Preserve authored EDS block and section structure.`;
+        context += ` The current Studio page is ${req.body.page}, authored in ${file}. Content lives at ${contentDirectory(this.project.directory)}; edit it there, never create a second content folder inside the code repository. Preserve authored EDS block and section structure.`;
         context += describeSelection(req.body.selection);
       }
       res.json(this.agent.send(req.body?.text, context));
@@ -755,7 +781,7 @@ export default class ContentStudio {
       res.status(201).json(await this.uploadMedia(req.body));
     }));
     router.get('/blocks', asyncHandler(async (req, res) => {
-      const result = await this.blocks.list(req.query.source);
+      const result = await this.blocks.list(req.query.source, { refresh: req.query.refresh === 'true' });
       // Drawn blocks join the catalog only after the author accepts them.
       res.json({ ...result, blocks: result.blocks.filter(({ name }) => !this.drafts.has(name)) });
     }));

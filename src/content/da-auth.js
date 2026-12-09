@@ -15,6 +15,7 @@ import fse from 'fs-extra';
 import open from 'open';
 import { ensureGitIgnored } from './content-git.js';
 import { resolveDaEnvLabel, DEFAULT_DA_ENV_LABEL } from './da-api.js';
+import { stateDirectory } from './studio-workspace.js';
 
 /** Default IMS origin. */
 export const DEFAULT_DA_IMS_ORIGIN = 'https://ims-na1.adobelogin.com';
@@ -288,8 +289,11 @@ export async function getValidToken(log, override, projectDir, { interactive = t
     return override;
   }
 
-  const tokenFile = path.join(projectDir, resolveDaTokenFile());
-  const stored = await loadStoredToken(tokenFile);
+  const directory = stateDirectory(projectDir);
+  const tokenFile = path.join(directory, resolveDaTokenFile());
+  const stored = await loadStoredToken(tokenFile)
+    || (directory !== projectDir
+      ? await loadStoredToken(path.join(projectDir, resolveDaTokenFile())) : null);
 
   if (stored?.access_token && !isTokenExpired(stored)) {
     return stored.access_token;
@@ -303,5 +307,5 @@ export async function getValidToken(log, override, projectDir, { interactive = t
     log.info('Stored token has expired. Re-authenticating...');
   }
 
-  return login(log, projectDir);
+  return login(log, directory);
 }

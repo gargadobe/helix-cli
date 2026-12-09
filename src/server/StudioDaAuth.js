@@ -16,6 +16,7 @@ import http from 'http';
 import path from 'path';
 import open from 'open';
 import { ensureGitIgnored } from '../content/content-git.js';
+import { stateDirectory } from '../content/studio-workspace.js';
 import {
   DA_TOKEN_IGNORE_ENTRY, getValidToken, resolveDaImsClientId, resolveDaImsOrigin,
   resolveDaImsScope, resolveDaTokenFile,
@@ -267,7 +268,8 @@ fetch('/token', {
   }
 
   async cache(session, token, expiresIn) {
-    const directory = path.join(this.directory, '.hlx');
+    const storage = stateDirectory(this.directory);
+    const directory = path.join(storage, '.hlx');
     await fs.mkdir(directory, { mode: 0o700 }).catch((error) => {
       if (error.code !== 'EEXIST') {
         throw error;
@@ -277,8 +279,8 @@ fetch('/token', {
     if (!stat.isDirectory() || stat.isSymbolicLink()) {
       throw Error('The credential directory must not be a symbolic link.');
     }
-    const file = path.join(this.directory, session.tokenFile);
-    for (const target of [file, path.join(this.directory, '.gitignore')]) {
+    const file = path.join(storage, session.tokenFile);
+    for (const target of [file, path.join(storage, '.gitignore')]) {
       // eslint-disable-next-line no-await-in-loop
       const current = await fs.lstat(target).catch((error) => {
         if (error.code === 'ENOENT') {
@@ -290,7 +292,7 @@ fetch('/token', {
         throw Error('Credential and ignore files must be regular files.');
       }
     }
-    await ensureGitIgnored(this.directory, DA_TOKEN_IGNORE_ENTRY);
+    await ensureGitIgnored(storage, DA_TOKEN_IGNORE_ENTRY);
     const temporary = `${file.slice(0, -5)}-${crypto.randomBytes(8).toString('hex')}.json`;
     try {
       await fs.writeFile(temporary, JSON.stringify({

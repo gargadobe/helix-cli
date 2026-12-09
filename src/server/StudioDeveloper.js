@@ -14,6 +14,7 @@ import fs from 'fs/promises';
 import { constants } from 'fs';
 import { getFetch } from '../fetch-utils.js';
 import { CONTENT_DIR, CONFIG_FILE } from '../content/content-shared.js';
+import { contentDirectory } from '../content/studio-workspace.js';
 
 const FILE_LIMIT = 256 * 1024;
 const BODY_LIMIT = 2 * 1024 * 1024;
@@ -268,7 +269,7 @@ export default class StudioDeveloper {
       const url = originOf(this.project.proxyUrl);
       return { url, kind: 'configured', status: url ? 'available' : 'invalid' };
     }
-    const file = await localFile(this.project.directory, `${CONTENT_DIR}/.aem-studio.json`);
+    const file = await localFile(contentDirectory(this.project.directory), '.aem-studio.json');
     const url = originOf(jsonOf(file)?.source);
     const status = file.status === 'missing' ? 'missing' : 'invalid';
     return { url, kind: 'imported', status: url ? 'available' : status };
@@ -281,7 +282,9 @@ export default class StudioDeveloper {
    */
   async configuration() {
     const records = await Promise.all(LOCAL_FILES.map(async (name) => [
-      name, await localFile(this.project.directory, name),
+      name, await (name.startsWith(`${CONTENT_DIR}/`)
+        ? localFile(contentDirectory(this.project.directory), name.slice(CONTENT_DIR.length + 1))
+        : localFile(this.project.directory, name)),
     ]));
     const files = Object.fromEntries(records);
     const source = await this.#source();

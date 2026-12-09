@@ -20,10 +20,10 @@ import {
 import { getValidToken } from './da-auth.js';
 import { localMediaFile, toDaHtml } from './content-media.js';
 import {
-  CONTENT_DIR,
   CONTENT_IO_CONCURRENCY,
   readContentConfig,
 } from './content-shared.js';
+import { contentDirectory } from './studio-workspace.js';
 import {
   resolveSyncedOid,
   writeSyncedRef,
@@ -198,7 +198,7 @@ export default class PushCommand {
 
   async run() {
     const { log } = this;
-    const contentDir = path.resolve(this._dir, CONTENT_DIR);
+    const contentDir = contentDirectory(this._dir);
     const { org, site, daAdmin: clonedFrom } = await readContentConfig(contentDir);
 
     const matrix = await git.statusMatrix({ fs, dir: contentDir });

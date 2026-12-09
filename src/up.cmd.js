@@ -19,7 +19,7 @@ import pkgJson from './package.cjs';
 import { AbstractServerCommand } from './abstract-server.cmd.js';
 import { checkForUpdates } from './update-check.js';
 import CreateCommand from './create.cmd.js';
-import { CONTENT_DIR } from './content/content-shared.js';
+import { contentDirectory, initializeWorkspace } from './content/studio-workspace.js';
 import importSiteContent, { askSiteSource, readSiteSource } from './content/site-import.js';
 import { getSiteTokenFromFile } from './config/config-utils.js';
 
@@ -134,8 +134,9 @@ export default class UpCommand extends AbstractServerCommand {
       this._local = true;
     } else if (!this._local) {
       const [runtime, legacyRuntime, head, content] = await Promise.all(
-        ['scripts/aem.js', 'scripts/lib-franklin.js', 'head.html', CONTENT_DIR]
-          .map((file) => fse.pathExists(path.join(this.directory, file))),
+        ['scripts/aem.js', 'scripts/lib-franklin.js', 'head.html']
+          .map((file) => fse.pathExists(path.join(this.directory, file)))
+          .concat(fse.pathExists(contentDirectory(this.directory))),
       );
       if (!runtime && !legacyRuntime && !(head && content)) {
         if (this._studioLauncherFallback && !this._originalUrl && !this._importContent
@@ -150,15 +151,18 @@ export default class UpCommand extends AbstractServerCommand {
           + '  aem up --studio --new my-site');
       }
     }
+    await this.checkGit();
+    this.withDirectory(await fse.realpath(this.directory));
+    const content = await initializeWorkspace(this.directory);
     if (!this._local && !this._originalUrl) {
       this._originalUrl = await readSiteSource(this.directory);
     }
-    this.log.info(`Studio content directory: ${path.join(this.directory, CONTENT_DIR)}`);
+    this.log.info(`Studio content directory: ${content}`);
   }
 
   async importStudioContent() {
     if (!this._studio || this._local
-      || (!this._importContent && await fse.pathExists(path.join(this.directory, CONTENT_DIR)))) {
+      || (!this._importContent && await fse.pathExists(contentDirectory(this.directory)))) {
       return;
     }
     const options = {
@@ -186,7 +190,7 @@ export default class UpCommand extends AbstractServerCommand {
       result = await load(this._url);
     } catch (error) {
       if (error.status === 401 || this._originalUrl
-        || await fse.pathExists(path.join(this.directory, CONTENT_DIR))) {
+        || await fse.pathExists(contentDirectory(this.directory))) {
         throw Error(`Unable to import site content: ${error.message}`);
       }
       this.log.warn(`The inferred content origin is unavailable: ${error.message}`);
@@ -285,7 +289,7 @@ export default class UpCommand extends AbstractServerCommand {
 
     if (this._studio && !this._local && !this._originalUrl
       && !await GitUtils.getOrigin(this.directory)) {
-      if (await fse.pathExists(path.join(this.directory, CONTENT_DIR))) {
+      if (await fse.pathExists(contentDirectory(this.directory))) {
         this._local = true;
         this.log.info('No content origin configured. Starting Studio with local content.');
       } else {

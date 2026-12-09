@@ -18,6 +18,7 @@ import semver from 'semver';
 import { decodeJwt } from 'jose';
 import GitUtils from '../git-utils.js';
 import pkgJson from '../package.cjs';
+import { stateDirectory } from '../content/studio-workspace.js';
 
 /**
  * Checks if the .env file is ignored by git.
@@ -72,14 +73,15 @@ export async function saveSiteTokenToFile(siteToken, directory = process.cwd()) 
     return;
   }
 
-  const file = path.resolve(directory, tokenFilePath);
+  const storage = stateDirectory(directory);
+  const file = path.resolve(storage, tokenFilePath);
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
 
   try {
     await fs.writeFile(file, JSON.stringify({ siteToken }, null, 2), { encoding: 'utf8', mode: 0o600 });
     await fs.chmod(file, 0o600);
   } finally {
-    if (!(await GitUtils.isIgnored(directory, tokenFilePath))) {
+    if (storage === directory && !(await GitUtils.isIgnored(directory, tokenFilePath))) {
       await fs.appendFile(path.resolve(directory, '.gitignore'), `${os.EOL}${tokenFileName}${os.EOL}`, 'utf8');
       process.stdout.write(chalk`
 {redBright Warning:} Added your {cyan '.hlx-token'} file to .gitignore, because it now contains your token.
@@ -90,7 +92,10 @@ Please make sure the token is not stored in the git repository.
 }
 
 export async function getSiteTokenFromFile(directory = process.cwd()) {
-  const file = path.resolve(directory, tokenFilePath);
+  let file = path.resolve(stateDirectory(directory), tokenFilePath);
+  if (!(await fse.pathExists(file))) {
+    file = path.resolve(directory, tokenFilePath);
+  }
   if (!(await fse.pathExists(file))) {
     return null;
   }

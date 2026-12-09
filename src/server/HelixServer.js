@@ -22,6 +22,7 @@ import { asyncHandler, BaseServer } from './BaseServer.js';
 import LiveReload from './LiveReload.js';
 import { saveSiteTokenToFile } from '../config/config-utils.js';
 import { CONTENT_DIR } from '../content/content-shared.js';
+import { contentDirectory } from '../content/studio-workspace.js';
 import { renderContentHtml } from '../content/content-html-pipeline.js';
 import { resolveDaImsClientId, resolveDaImsScope, startDaLoginRedirect } from '../content/da-auth.js';
 import ContentStudio from './ContentStudio.js';
@@ -494,7 +495,7 @@ export class HelixServer extends BaseServer {
     // try to serve static
     try {
       // Check content/ first — prefer local content checkout over proxy
-      const contentDir = path.join(this._project.directory, CONTENT_DIR);
+      const contentDir = contentDirectory(this._project.directory);
       const contentFilePath = path.join(contentDir, ctx.path);
       if (!path.relative(contentDir, contentFilePath).startsWith('..')) {
         try {

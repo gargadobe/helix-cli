@@ -10,7 +10,9 @@
  * governing permissions and limitations under the License.
  */
 
-const { blockName, requestId, aemHelpers } = document.body.dataset;
+const {
+  blockName, blockModule, requestId, aemHelpers,
+} = document.body.dataset;
 const status = document.getElementById('aem-studio-playground-status');
 
 function signal(state, message) {
@@ -72,7 +74,7 @@ async function decorate() {
     block.classList.add('block');
     block.dataset.blockName = blockName;
     block.dataset.blockStatus = 'loading';
-    const module = await import(`/blocks/${blockName}/${blockName}.js`);
+    const module = await import(blockModule || `/blocks/${blockName}/${blockName}.js`);
     if (typeof module.default === 'function') {
       await module.default(block);
     }

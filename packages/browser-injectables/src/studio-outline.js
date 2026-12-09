@@ -266,9 +266,21 @@ export function initOutline(studio) {
 
   const structureActions = (node) => {
     const name = label(node);
+    const variants = iconButton('sparkles', `Create variant of ${name}`);
+    variants.dataset.idle = '';
+    variants.dataset.edit = '';
+    variants.disabled = studio.busy;
+    variants.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (!studio.busy) {
+        studio.select(node);
+        studio.emit('block-variants', { node });
+      }
+    });
     return element(
       'span',
       { className: 'actions' },
+      ...(isBlock(node) ? [variants] : []),
       action('up', `Move ${name} up`, () => move(node, -1) && node),
       action('down', `Move ${name} down`, () => move(node, 1) && node),
       action('duplicate', `Duplicate ${name}`, () => duplicate(node)),
@@ -487,6 +499,11 @@ export function initOutline(studio) {
       rowList,
       tools,
     );
+    const variants = element('button', { type: 'button', className: 'quiet with-text', disabled: studio.busy }, icon('sparkles'), 'Create / compare variants');
+    variants.dataset.idle = '';
+    variants.dataset.edit = '';
+    variants.addEventListener('click', () => studio.emit('block-variants', { node }));
+    inspector.prepend(variants);
   };
 
   const refresh = () => {

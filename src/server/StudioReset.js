@@ -21,6 +21,7 @@ import { DaClient, isSameDaAdmin, resolveDaAdmin } from '../content/da-api.js';
 import importSiteContent, {
   fetchImportedPage, readImportBaseline, readSiteSource, recordImportedPages, saveContentBaseline,
 } from '../content/site-import.js';
+import { contentDirectory } from '../content/studio-workspace.js';
 
 export const RESET_TARGETS = ['content', 'code', 'both'];
 const STAGING = '.aem-studio-reset-';
@@ -122,7 +123,7 @@ export default class StudioReset {
   }
 
   async content() {
-    const directory = path.join(this.directory, CONTENT_DIR);
+    const directory = contentDirectory(this.directory);
     const connection = await this.changes.httpConfig();
     if (connection) {
       return this.resetPages(connection);
@@ -150,7 +151,7 @@ export default class StudioReset {
       throw fail(409, 'The configured DA backend differs from the active CLI backend. Reset content in your terminal.');
     }
     const token = await this.changes.publishingToken();
-    const staging = path.join(this.directory, `${STAGING}${random()}`);
+    const staging = path.join(path.dirname(directory), `${STAGING}${random()}`);
     try {
       const result = await new CloneCommand({ info() {}, warn: (text) => this.log.warn?.(text) })
         .withDirectory(staging)
@@ -173,8 +174,9 @@ export default class StudioReset {
     }
   }
 
+  // eslint-disable-next-line class-methods-use-this
   async swap(fresh, current) {
-    const previous = path.join(this.directory, `${STAGING}${random()}`);
+    const previous = path.join(path.dirname(current), `${STAGING}${random()}`);
     await fs.promises.rename(current, previous);
     try {
       await fs.promises.rename(fresh, current);
@@ -190,7 +192,7 @@ export default class StudioReset {
    * imported from. Pages that exist in neither place are removed as local-only.
    */
   async resetPages(connection, source) {
-    const directory = path.join(this.directory, CONTENT_DIR);
+    const directory = contentDirectory(this.directory);
     if (connection && !isSameDaAdmin(connection.daAdmin, resolveDaAdmin())) {
       throw fail(409, 'The configured DA backend differs from the active CLI backend. Reset content in your terminal.');
     }
