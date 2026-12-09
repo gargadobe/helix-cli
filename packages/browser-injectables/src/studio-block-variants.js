@@ -49,6 +49,22 @@ export function initBlockVariants(studio) {
       caption, stage, state, frame: null, requestId: null, ready: false, timer: null,
     };
   });
+  const resizePreviews = () => {
+    const width = compare.dataset.width === 'mobile' ? 390 : 1280;
+    stages.forEach((entry) => {
+      const { stage, frame } = entry;
+      if (!frame || !stage.clientWidth) {
+        return;
+      }
+      const scale = Math.min(1, stage.clientWidth / width);
+      frame.style.width = `${width}px`;
+      frame.style.height = `${stage.clientHeight / scale}px`;
+      frame.style.left = `${(stage.clientWidth - width * scale) / 2}px`;
+      frame.style.transform = `scale(${scale})`;
+    });
+  };
+  const previewSize = new window.ResizeObserver(resizePreviews);
+  stages.forEach(({ stage }) => previewSize.observe(stage));
   const widths = element('div', 'segmented icons');
   widths.setAttribute('role', 'group');
   widths.setAttribute('aria-label', 'Variant preview width');
@@ -57,6 +73,7 @@ export function initBlockVariants(studio) {
     button.setAttribute('aria-pressed', String(width === 'desktop'));
     button.addEventListener('click', () => {
       compare.dataset.width = width;
+      resizePreviews();
       widths.querySelectorAll('button').forEach((other) => {
         other.setAttribute('aria-pressed', String(other === button));
       });
@@ -120,22 +137,37 @@ export function initBlockVariants(studio) {
     apply.lastChild.textContent = active ? 'Active locally' : labelText;
   };
   const loadPreviews = () => {
-    if (!selected) {
-      return;
-    }
     stages.forEach((entry, index) => {
       const stage = entry;
       clearTimeout(stage.timer);
       stage.ready = false;
+      stage.state.dataset.error = 'false';
+      if (!selected && index === 1) {
+        stage.frame = null;
+        stage.requestId = null;
+        stage.caption.textContent = 'Your next variant';
+        const empty = element('div', 'experiment-empty');
+        empty.append(
+          icon('sparkles'),
+          element('strong', '', 'Your alternative will appear here'),
+          element('p', 'hint', 'Describe a new design below and choose Generate variant. Your current code stays unchanged.'),
+        );
+        stage.stage.replaceChildren(empty);
+        stage.state.textContent = 'Compare the generated design before finalizing.';
+        return;
+      }
       stage.requestId = window.crypto.randomUUID();
-      const url = new URL(`${studio.route}/variants/${selected.id}/preview`, window.location.origin);
+      const resource = selected ? `/variants/${selected.id}/preview` : '/developer/playground';
+      const url = new URL(`${studio.route}${resource}`, window.location.origin);
       url.searchParams.set('requestId', stage.requestId);
-      if (index === 0) {
+      if (!selected) {
+        Object.entries(context).forEach(([key, value]) => url.searchParams.set(key, String(value)));
+      } else if (index === 0) {
         url.searchParams.set('current', 'true');
       } else {
         url.searchParams.set('source', source);
       }
-      const selectedTitle = source === 'original' ? 'Original snapshot' : selected.title;
+      const selectedTitle = source === 'original' ? 'Original snapshot' : selected?.title;
       stage.caption.textContent = index === 0 ? 'Current local code' : selectedTitle;
       stage.frame = element('iframe');
       stage.frame.title = `${context.name}: ${stage.caption.textContent}`;
@@ -148,6 +180,7 @@ export function initBlockVariants(studio) {
         stage.state.textContent = 'Preview is taking longer than expected. Refresh to retry.';
       }, 15000);
     });
+    resizePreviews();
     syncApply();
   };
   window.addEventListener('message', (event) => {
