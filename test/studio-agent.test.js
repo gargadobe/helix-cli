@@ -260,6 +260,37 @@ describe('Studio native agent conversation', () => {
     assert.equal(bridge.snapshot().autoApprove, false);
   });
 
+  it('offers a terminal command that resumes the same CLI session, even after disconnecting', async () => {
+    assert.equal(bridge.snapshot().handoff, null);
+    await bridge.connect('copilot');
+    assert.deepEqual(bridge.snapshot().handoff, {
+      agent: 'copilot',
+      sessionId: 'native-session',
+      directory: '/test/project',
+      command: 'cd /test/project && copilot --resume native-session',
+    });
+    bridge.close();
+    assert.equal(bridge.snapshot().handoff.command, 'cd /test/project && copilot --resume native-session');
+    await bridge.connect('opencode');
+    assert.equal(bridge.snapshot().handoff.command, 'cd /test/project && opencode --session native-session');
+    bridge.close();
+    await bridge.connect('gemini');
+    assert.equal(bridge.snapshot().handoff, null);
+    bridge.close();
+
+    const quoted = new StudioAgentBridge("/Users/me/My Site's", { spawnAgent });
+    await quoted.connect('copilot');
+    assert.equal(quoted.snapshot().handoff.command, "cd '/Users/me/My Site'\\''s' && copilot --resume native-session");
+    quoted.sessionId = 'abc; rm -rf ~';
+    assert.equal(quoted.snapshot().handoff, null);
+    quoted.close();
+
+    const windows = new StudioAgentBridge('C:\\Sites\\My Site', { spawnAgent, platform: 'win32' });
+    await windows.connect('opencode');
+    assert.equal(windows.snapshot().handoff.command, 'cd /d "C:\\Sites\\My Site" && opencode --session native-session');
+    windows.close();
+  });
+
   it('stops a turn without disconnecting and cancels pending approvals', async () => {
     await bridge.connect('copilot');
     const child = children[0];

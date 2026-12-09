@@ -12,7 +12,7 @@
 import { spawn } from 'child_process';
 import crypto from 'crypto';
 import path from 'path';
-import { ACP_COMMANDS } from './StudioAgents.js';
+import { ACP_COMMANDS, RESUME_COMMANDS } from './StudioAgents.js';
 
 const FILE_KINDS = ['edit', 'delete', 'move'];
 const TOOL_STATUSES = ['pending', 'in_progress', 'completed', 'failed', 'cancelled'];
@@ -24,12 +24,20 @@ function fail(status, message) {
 
 const clip = (value, length) => (typeof value === 'string' ? value.slice(0, length) : '');
 
+function quote(value, platform) {
+  if (/^[\w./:@%+=,-]+$/.test(value)) {
+    return value;
+  }
+  return platform === 'win32' ? `"${value.replace(/"/g, '""')}"` : `'${value.replace(/'/g, "'\\''")}'`;
+}
+
 /**
  * One project-scoped ACP conversation. Only fixed, native CLI launch commands are accepted.
  * Agents retain their own tool permissions; requests are never auto-approved by Studio.
  */
 export default class StudioAgentBridge {
-  constructor(directory, { spawnAgent = spawn } = {}) {
+  constructor(directory, { spawnAgent = spawn, platform = process.platform } = {}) {
+    this.platform = platform;
     this.directory = directory;
     this.spawnAgent = spawnAgent;
     this.child = null;
@@ -137,6 +145,26 @@ export default class StudioAgentBridge {
     });
   }
 
+  /**
+   * The terminal command that resumes this conversation in the agent's own CLI. Session IDs
+   * come from the agent, so only plain identifiers are ever placed in a shell command.
+   */
+  handoff() {
+    const resume = RESUME_COMMANDS[this.agent];
+    if (!resume || typeof this.sessionId !== 'string' || !/^[\w-]{1,200}$/.test(this.sessionId)) {
+      return null;
+    }
+    const windows = this.platform === 'win32';
+    const directory = quote(this.directory, this.platform);
+    const command = resume(this.sessionId).map((part) => quote(part, this.platform)).join(' ');
+    return {
+      agent: this.agent,
+      sessionId: this.sessionId,
+      directory: this.directory,
+      command: `cd ${windows ? '/d ' : ''}${directory} && ${command}`,
+    };
+  }
+
   snapshot(after = 0) {
     return {
       state: this.state,
@@ -146,6 +174,7 @@ export default class StudioAgentBridge {
       activity: this.state === 'working' ? this.activity : null,
       cancelling: this.cancelling,
       autoApprove: this.autoApprove,
+      handoff: this.handoff(),
       events: this.events.filter((event) => event.sequence > after),
       permissions: [...this.permissions.values()]
         .map(({ id, tool, options }) => ({ id, tool, options })),
@@ -232,6 +261,7 @@ export default class StudioAgentBridge {
     }
     const [command, ...args] = ACP_COMMANDS[agent];
     this.agent = agent;
+    this.sessionId = null;
     this.events = [];
     this.keyed.clear();
     this.turnTools.clear();

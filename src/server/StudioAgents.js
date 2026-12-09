@@ -25,6 +25,12 @@ export const ACP_COMMANDS = {
   opencode: ['opencode', 'acp'],
 };
 
+// Agents whose ACP session IDs are saved by the CLI and can be resumed interactively.
+export const RESUME_COMMANDS = {
+  copilot: (sessionId) => ['copilot', '--resume', sessionId],
+  opencode: (sessionId) => ['opencode', '--session', sessionId],
+};
+
 /**
  * Detects supported CLIs on the server's PATH without executing them or reading credentials.
  */

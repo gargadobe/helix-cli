@@ -33,12 +33,12 @@
   </section>
   <section role="tabpanel" id="panel-ai" hidden>
     <h2 id="ai-heading" tabindex="-1">AI assistant</h2><span id="agent-connection"></span>
-    <button id="agent-disconnect" hidden>Disconnect agent</button><button id="ai-close">Close</button>
+    <button id="agent-terminal" hidden>Continue in your terminal</button><button id="agent-disconnect" hidden>Disconnect agent</button><button id="ai-close">Close</button>
     <div id="agent-workspace"><span id="agent-status"></span><button id="agent-refresh">Refresh agents</button><ul id="agent-list"></ul></div>
     <div id="agent-conversation" hidden>
       <div id="agent-log"></div>
       <div id="agent-suggestions" hidden><div class="agent-suggestion-list"></div></div>
-      <div id="agent-ended" hidden><button id="agent-reconnect">Start new conversation</button><button id="agent-choose">Choose another agent</button></div>
+      <div id="agent-ended" hidden><button id="agent-reconnect">Start new conversation</button><button id="agent-terminal-ended" hidden>Continue in your terminal</button><button id="agent-choose">Choose another agent</button></div>
       <div id="agent-permissions"></div>
       <form id="agent-form">
         <div id="agent-context"><span data-chip="page"><code id="agent-page"></code></span><button type="button" id="agent-selection" hidden></button></div>
@@ -107,6 +107,9 @@
         if (request.pathname.endsWith('/connect')) {
           window.agentState.state = 'ready';
           window.agentState.agent = proposed.agent;
+          window.agentState.handoff = {
+            agent: proposed.agent, sessionId: 'ses-42', directory: '/sites/demo', command: 'cd /sites/demo && copilot --resume ses-42',
+          };
         } else if (request.pathname.endsWith('/message')) {
           window.sentPrompt = proposed;
           window.agentState.state = 'working';

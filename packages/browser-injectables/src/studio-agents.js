@@ -171,6 +171,7 @@ export function initAgentWorkspace(studio) {
   const send = $('#agent-send');
   const stop = $('#agent-stop');
   const auto = $('#agent-auto');
+  const terminalButtons = [$('#agent-terminal'), $('#agent-terminal-ended')].filter(Boolean);
   const disconnect = $('#agent-disconnect');
   const connection = $('#agent-connection');
   const suggestions = $('#agent-suggestions');
@@ -189,6 +190,7 @@ export function initAgentWorkspace(studio) {
   let activity = null;
   let cancelling = false;
   let autoApprove = false;
+  let handoff = null;
   let sequence = 0;
   let completedTurn = 0;
   let primed = false;
@@ -217,6 +219,11 @@ export function initAgentWorkspace(studio) {
     ended.hidden = connected || !history;
     form.hidden = !connected;
     disconnect.hidden = !connected;
+    terminalButtons.forEach((button) => {
+      const inHeader = button.id === 'agent-terminal';
+      // eslint-disable-next-line no-param-reassign
+      button.hidden = !handoff || state === 'connecting' || inHeader !== connected;
+    });
     const working = state === 'working';
     send.hidden = working;
     send.disabled = state !== 'ready' || pendingApprovals > 0;
@@ -492,6 +499,9 @@ export function initAgentWorkspace(studio) {
     activity = snapshot.activity || null;
     cancelling = Boolean(snapshot.cancelling);
     autoApprove = Boolean(snapshot.autoApprove);
+    if ('handoff' in snapshot) {
+      handoff = snapshot.handoff || null;
+    }
     pendingApprovals = snapshot.permissions.length;
     const follow = nearBottom();
     const touched = new Set();
@@ -583,6 +593,152 @@ export function initAgentWorkspace(studio) {
       }
     }
   };
+
+  async function disconnectAgent() {
+    epoch += 1;
+    const expected = epoch;
+    clearTimeout(timer);
+    disconnect.disabled = true;
+    send.disabled = true;
+    try {
+      await render(await action('disconnect'), expected);
+      studio.emit('project-changed');
+      studio.refreshPreview();
+      return true;
+    } catch (error) {
+      showError(error);
+      syncView();
+      poll();
+      return false;
+    } finally {
+      disconnect.disabled = false;
+    }
+  }
+
+  const handoffDialog = element('dialog', 'studio-dialog handoff-dialog');
+  handoffDialog.setAttribute('aria-labelledby', 'handoff-title');
+  document.body.append(handoffDialog);
+  handoffDialog.addEventListener('click', (event) => {
+    if (event.target === handoffDialog) {
+      const bounds = handoffDialog.getBoundingClientRect();
+      if (event.clientX < bounds.left || event.clientX > bounds.right
+        || event.clientY < bounds.top || event.clientY > bounds.bottom) {
+        handoffDialog.close();
+      }
+    }
+  });
+
+  const copyField = (label, value, multiline) => {
+    const field = element('div', 'handoff-field');
+    const heading = element('span', 'handoff-label', label);
+    const row = element('div', 'handoff-copy');
+    const text = element(multiline ? 'pre' : 'code', 'handoff-value', value);
+    scrollable(text, label);
+    const button = element('button', 'small', 'Copy');
+    button.type = 'button';
+    button.setAttribute('aria-label', `Copy ${label.toLowerCase()}`);
+    button.prepend(icon('duplicate'));
+    button.addEventListener('click', async () => {
+      // eslint-disable-next-line no-use-before-define
+      if (await copyText(value)) {
+        button.replaceChildren(icon('check'), document.createTextNode('Copied'));
+        button.dataset.copied = 'true';
+        setTimeout(() => {
+          button.replaceChildren(icon('duplicate'), document.createTextNode('Copy'));
+          delete button.dataset.copied;
+        }, 1600);
+      } else {
+        window.getSelection()?.selectAllChildren(text);
+        studio.message('Copying is blocked in this browser. The text is selected; press Ctrl / ⌘ C.', true);
+      }
+    });
+    row.append(text, button);
+    field.append(heading, row);
+    return field;
+  };
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      const area = element('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.append(area);
+      area.select();
+      let copied = false;
+      try {
+        copied = document.execCommand('copy');
+      } catch {
+        copied = false;
+      }
+      area.remove();
+      return copied;
+    }
+  }
+
+  function openHandoff(opener) {
+    if (!handoff || handoffDialog.open) {
+      return;
+    }
+    const session = handoff;
+    const connected = state !== 'disconnected';
+    const name = agentName(session.agent);
+    const title = element('h2', '', 'Continue in your terminal');
+    title.id = 'handoff-title';
+    const head = element('div', 'handoff-head');
+    head.append(monogram(session.agent, name), title);
+    const intro = element('p', '', `Pick up this ${name} conversation in a terminal, with its history and the project files it changed.`);
+    const steps = element('ol', 'handoff-steps');
+    steps.append(element('li', '', 'Copy the command.'), element('li', '', 'Paste it into a terminal and press Enter.'));
+    const body = [head, intro, steps,
+      copyField('Command', session.command, true),
+      copyField('Session ID', session.sessionId)];
+    if (connected) {
+      const note = element('p', 'handoff-note');
+      note.append(icon('alert'), element('span', '', state === 'working'
+        ? 'The agent is still working. Handing off stops the current turn; files it already changed stay.'
+        : 'Use the conversation in one place at a time. Handing off disconnects Studio; you can still read this chat here.'));
+      body.push(note);
+    }
+    const actions = element('div', 'dialog-actions');
+    const close = element('button', '', 'Close');
+    close.type = 'button';
+    close.addEventListener('click', () => handoffDialog.close());
+    const primary = element('button', 'primary', connected ? 'Copy and hand off' : 'Copy command');
+    primary.type = 'button';
+    primary.prepend(icon('terminal'));
+    primary.addEventListener('click', async () => {
+      primary.disabled = true;
+      const copied = await copyText(session.command);
+      if (!copied) {
+        primary.disabled = false;
+        window.getSelection()?.selectAllChildren(handoffDialog.querySelector('pre'));
+        studio.message('Copying is blocked in this browser. The command is selected; press Ctrl / ⌘ C.', true);
+        return;
+      }
+      if (connected && !(await disconnectAgent())) {
+        primary.disabled = false;
+        return;
+      }
+      handoffDialog.close();
+      studio.message(`Command copied. Paste it into a terminal to continue with ${name}.`);
+    });
+    actions.append(close, primary);
+    handoffDialog.replaceChildren(...body, actions);
+    handoffDialog.addEventListener('close', () => {
+      if (opener?.isConnected && !opener.hidden) {
+        opener.focus({ preventScroll: true });
+      } else {
+        $('#agent-reconnect')?.focus({ preventScroll: true });
+      }
+    }, { once: true });
+    handoffDialog.showModal();
+    primary.focus();
+  }
 
   const resetConversation = () => {
     log.replaceChildren();
@@ -771,24 +927,8 @@ export function initAgentWorkspace(studio) {
   syncView();
 
   refresh.addEventListener('click', load);
-  disconnect.addEventListener('click', async () => {
-    epoch += 1;
-    const expected = epoch;
-    clearTimeout(timer);
-    disconnect.disabled = true;
-    send.disabled = true;
-    try {
-      await render(await action('disconnect'), expected);
-      studio.emit('project-changed');
-      studio.refreshPreview();
-    } catch (error) {
-      showError(error);
-      syncView();
-      poll();
-    } finally {
-      disconnect.disabled = false;
-    }
-  });
+  disconnect.addEventListener('click', disconnectAgent);
+  terminalButtons.forEach((button) => button.addEventListener('click', () => openHandoff(button)));
   stop.addEventListener('click', async () => {
     const expected = epoch;
     cancelling = true;
@@ -808,6 +948,7 @@ export function initAgentWorkspace(studio) {
   });
   $('#agent-choose').addEventListener('click', () => {
     resetConversation();
+    handoff = null;
     syncView();
     load();
   });

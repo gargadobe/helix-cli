@@ -375,6 +375,13 @@ block catalog, page list, and rendered preview. The editor reloads only when the
 are no unsaved browser edits; otherwise Studio preserves those edits and asks you
 to review the disk changes.
 **Disconnect** ends the conversation, but does not undo files already changed.
+For GitHub Copilot and OpenCode, **Continue in your terminal** (the terminal icon
+in the assistant header, or the button after a conversation ends) shows the
+session ID and a ready-to-paste command, such as
+`cd <project> && copilot --resume <session-id>` or
+`cd <project> && opencode --session <session-id>`, that resumes the same
+conversation in the CLI with its history. **Copy and hand off** copies the
+command and disconnects Studio so only one place uses the conversation.
 An idle connection closes after 30 minutes.
 
 The agent uses its existing CLI sign-in and configuration. Connecting may send

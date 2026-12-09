@@ -152,6 +152,7 @@ const SHELL = `${SHELL_HEAD}
 <div class="ai-panel-head"><span class="ai-mark" data-icon="sparkles" aria-hidden="true"></span>
 <div class="ai-panel-title"><h2 id="ai-heading" tabindex="-1">AI assistant</h2>
 <span id="agent-connection" class="ai-connection" data-state="disconnected" role="status" aria-live="polite">Not connected</span></div>
+<button id="agent-terminal" type="button" class="icon-button" data-icon="terminal" data-tip="Continue in your terminal" aria-label="Continue in your terminal" aria-haspopup="dialog" hidden></button>
 <button id="agent-disconnect" type="button" class="icon-button" data-icon="power" data-tip="Disconnect agent" aria-label="Disconnect agent" hidden></button>
 <button id="ai-close" type="button" class="icon-button" data-icon="close" data-tip="Close (Esc)" aria-label="Close AI assistant"></button></div>
 <div id="agent-workspace" class="agent-setup">
@@ -171,6 +172,7 @@ const SHELL = `${SHELL_HEAD}
 <div id="agent-suggestions" class="agent-suggestions" hidden><p class="agent-suggestions-title">Try asking</p><div class="agent-suggestion-list"></div></div>
 <div id="agent-ended" class="agent-ended" hidden><p>This conversation has ended.</p>
 <div class="tools"><button id="agent-reconnect" type="button" class="primary small">Start new conversation</button>
+<button id="agent-terminal-ended" type="button" class="small" data-icon="terminal" aria-haspopup="dialog" hidden>Continue in your terminal</button>
 <button id="agent-choose" type="button" class="quiet small">Choose another agent</button></div></div>
 <div id="agent-permissions" class="agent-permissions" aria-label="Agent tool approvals"></div>
 <form id="agent-form" class="agent-composer">

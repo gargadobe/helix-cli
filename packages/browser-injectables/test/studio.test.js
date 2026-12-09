@@ -1308,6 +1308,54 @@ describe('Local content Studio browser', () => {
     await waitFor(() => frame.contentWindow.agentAuto === true && auto.checked);
   });
 
+  it('hands the conversation off to a terminal with the session ID and resume command', async () => {
+    const copied = [];
+    Object.defineProperty(frame.contentWindow.navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text) => { copied.push(text); } },
+    });
+    await connectAgent();
+    const button = doc.querySelector('#agent-terminal');
+    await waitFor(() => !button.hidden);
+    sendPrompt('Change the heading');
+    await waitFor(() => doc.querySelector('#agent-log').textContent.includes('Changed the page'));
+    button.click();
+    const dialog = doc.querySelector('.handoff-dialog');
+    assert.isTrue(dialog.open);
+    assert.include(dialog.textContent, 'Continue in your terminal');
+    assert.equal(dialog.querySelector('pre').textContent, 'cd /sites/demo && copilot --resume ses-42');
+    assert.equal(dialog.querySelector('code.handoff-value').textContent, 'ses-42');
+    assert.include(dialog.querySelector('.handoff-note').textContent, 'still working');
+    dialog.querySelector('[aria-label="Copy session id"]').click();
+    await waitFor(() => copied.includes('ses-42'));
+    const primary = dialog.querySelector('.dialog-actions .primary');
+    assert.equal(primary.textContent, 'Copy and hand off');
+    primary.click();
+    await waitFor(() => !dialog.open);
+    assert.equal(copied.at(-1), 'cd /sites/demo && copilot --resume ses-42');
+    assert.equal(doc.querySelector('#agent-connection').textContent, 'Not connected');
+    assert.include(doc.querySelector('#status').textContent, 'Paste it into a terminal');
+    const ended = doc.querySelector('#agent-terminal-ended');
+    assert.isFalse(doc.querySelector('#agent-ended').hidden);
+    assert.isFalse(ended.hidden);
+    ended.click();
+    assert.isTrue(dialog.open);
+    assert.isNull(dialog.querySelector('.handoff-note'));
+    assert.equal(dialog.querySelector('.dialog-actions .primary').textContent, 'Copy command');
+    assert.isTrue(button.hidden);
+    dialog.querySelector('.dialog-actions button:not(.primary)').click();
+    assert.isFalse(dialog.open);
+    await waitFor(() => doc.activeElement === ended);
+    doc.querySelector('#agent-choose').click();
+    assert.isTrue(ended.hidden);
+  });
+
+  it('hides the terminal handoff for agents without a resumable session', async () => {
+    await connectAgent();
+    frame.contentWindow.agentState.handoff = null;
+    await waitFor(() => doc.querySelector('#agent-terminal').hidden);
+  });
+
   it('discovers agent-created blocks and pages without replacing unsaved browser content', async () => {
     await connectAgent();
     edit('Keep my draft while the catalog refreshes');
