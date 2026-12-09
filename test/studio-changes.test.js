@@ -16,6 +16,8 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import sinon from 'sinon';
 import crypto from 'crypto';
+import http from 'http';
+import { once } from 'events';
 import StudioChanges from '../src/server/StudioChanges.js';
 import { DaClient } from '../src/content/da-api.js';
 import { createTestRoot } from './utils.js';
@@ -358,6 +360,67 @@ describe('Studio saved changes and publishing', function tests() {
     assert.equal(comparison.localBefore, uploaded);
     assert.equal(comparison.localBaseline, 'Last uploaded local version');
     assert.equal(comparison.beforeState, 'missing');
+  });
+
+  it('uploads page media to DA and references it by absolute DA URL', async () => {
+    const image = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+    const server = http.createServer((req, res) => {
+      if (req.url === '/media_1.jpg') {
+        res.setHeader('content-type', 'image/jpeg');
+        res.end(image);
+      } else {
+        res.statusCode = 404;
+        res.end();
+      }
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      await connectHttp();
+      await fs.outputJson(path.join(content, '.aem-studio.json'), {
+        source: `http://127.0.0.1:${server.address().port}/`, files: {},
+      });
+      await fs.outputFile(path.join(content, 'drafts/media_2.png'), 'local png');
+      const page = '<body><main><div><picture><source srcset="/media_1.jpg?width=750&format=webply">'
+        + '<img src="/media_1.jpg?width=750&format=jpg" alt="Hero"></picture>'
+        + '<p><picture><img src="./media_2.png" alt="Local"></picture></p>'
+        + '<img src="./gone.png" alt=""></div></main></body>';
+      await fs.writeFile(path.join(content, 'drafts/proof.html'), page);
+      sinon.stub(DaClient.prototype, 'getSource').resolves(null);
+      sinon.stub(DaClient.prototype, 'exists').resolves(false);
+      const put = sinon.stub(DaClient.prototype, 'putSource').resolves({});
+      const paths = ['drafts/proof.html'];
+      await changes.reviewContent({ paths, revision: (await changes.content()).revision });
+      await changes.publish('content', { paths, revision: (await changes.content()).revision });
+      assert.deepEqual(put.args.map((args) => [args[2], args[4]]), [
+        ['/media_1.jpg', 'image/jpeg'],
+        ['/drafts/media_2.png', 'image/png'],
+        ['/drafts/proof.html', 'text/html'],
+      ]);
+      assert.deepEqual(put.args[0][3], image);
+      assert.equal(put.args[2][3].toString(), '<body><main><div><picture>'
+        + '<source srcset="https://content.da.live/org/site/media_1.jpg">'
+        + '<img src="https://content.da.live/org/site/media_1.jpg" alt="Hero"></picture>'
+        + '<p><picture><img src="https://content.da.live/org/site/drafts/media_2.png" alt="Local"></picture></p>'
+        + '<img src="./gone.png" alt=""></div></main></body>');
+      assert.equal(await fs.readFile(path.join(content, 'drafts/proof.html'), 'utf8'), page);
+      assert.deepEqual((await changes.content()).files.map((file) => file.path), ['index.html']);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('flags pages uploaded with local media addresses so they can be pushed again', async () => {
+    await connectHttp();
+    const page = '<body><main><div><img src="/media_1.jpg" alt=""></div></main></body>';
+    await fs.writeFile(path.join(content, 'index.html'), page);
+    const config = await fs.readJson(path.join(content, '.aem-studio-da.json'));
+    config.synced['index.html'] = crypto.createHash('sha256').update(page).digest('hex');
+    await fs.writeJson(path.join(content, '.aem-studio-da.json'), config);
+    const state = await changes.content();
+    assert.deepEqual(state.files.map(({ path: file, status }) => [file, status]), [
+      ['drafts/proof.html', 'local'], ['index.html', 'modified'],
+    ]);
   });
 
   it('rejects remote edits or local edits made after the explicit DA comparison', async () => {

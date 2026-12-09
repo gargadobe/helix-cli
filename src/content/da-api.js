@@ -250,6 +250,25 @@ export class DaClient {
   }
 
   /**
+   * Checks whether a source file exists, without downloading it.
+   * @returns {Promise<boolean>}
+   */
+  async exists(org, site, daPath) {
+    const url = `${this.daAdmin}/source/${org}/${site}${daPath}`;
+    const res = await this.fetch(url, { method: 'HEAD', headers: this.authHeader });
+    if (res.status === 401) {
+      throw new Error('Unauthorized: invalid or missing token');
+    }
+    if (res.status === 404) {
+      return false;
+    }
+    if (!res.ok) {
+      throw new Error(`HEAD failed for ${daPath}: ${res.status} ${res.statusText}`);
+    }
+    return true;
+  }
+
+  /**
    * Returns the current lastModified for a file via a HEAD request.
    * @param {string} org
    * @param {string} site

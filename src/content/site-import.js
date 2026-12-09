@@ -28,6 +28,7 @@ import { ensureGitIgnored } from './content-git.js';
 const SOURCE_FILE = '.aem-studio.json';
 const XML_LIMIT = 50 * 1024 * 1024;
 const HTML_LIMIT = 2 * 1024 * 1024;
+const MEDIA_LIMIT = 20 * 1024 * 1024;
 const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
 
 export function siteOrigin(value) {
@@ -229,7 +230,7 @@ async function writePage(directory, file, html) {
 }
 
 function siteReader(origin, siteToken, allowInsecure) {
-  const fetchText = async (value, limit) => {
+  const fetchText = async (value, limit, binary = false) => {
     let url = new URL(value, origin);
     // Canonical sitemap hosts may differ from the project's preview host.
     url = new URL(`${url.pathname}${url.search}`, origin);
@@ -274,7 +275,7 @@ function siteReader(origin, siteToken, allowInsecure) {
         if (data.length > limit) {
           throw Error('Site resource is too large.');
         }
-        return data.toString('utf8');
+        return binary ? { data, type: response.headers.get('content-type') || '' } : data.toString('utf8');
       }
     }
     throw Error('Too many site redirects.');
@@ -385,6 +386,26 @@ export async function recordImportedPages(directory, hashes) {
     }
   }
   await saveSiteManifest(directory, { ...manifest, files });
+}
+
+/**
+ * Downloads an image the imported pages reference from the published site (for example
+ * /media_1.png). Returns null when the site has no such image.
+ */
+export async function fetchSiteMedia(directory, daPath) {
+  const manifest = await readSiteManifest(directory);
+  if (!manifest) {
+    return null;
+  }
+  try {
+    const { data, type } = await siteReader(manifest.source)(encodeURI(daPath), MEDIA_LIMIT, true);
+    return /^image\//i.test(type) ? data : null;
+  } catch (error) {
+    if (error.status === 404) {
+      return null;
+    }
+    throw error;
+  }
 }
 
 export async function readImportBaseline(directory, candidates) {

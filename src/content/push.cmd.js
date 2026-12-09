@@ -18,6 +18,7 @@ import {
   DaClient, getContentType, isSameDaAdmin, resolveDaAdmin,
 } from './da-api.js';
 import { getValidToken } from './da-auth.js';
+import { localMediaFile, toDaHtml } from './content-media.js';
 import {
   CONTENT_DIR,
   CONTENT_IO_CONCURRENCY,
@@ -125,7 +126,16 @@ export default class PushCommand {
         const localPath = path.join(contentDir, ...daPath.split('/').filter(Boolean));
         const ext = daPath.split('.').pop();
         try {
-          const buffer = await fse.readFile(localPath);
+          let buffer = await fse.readFile(localPath);
+          if (ext === 'html') {
+            buffer = Buffer.from(await toDaHtml(buffer.toString('utf8'), {
+              page: daPath,
+              org,
+              site,
+              daAdmin: client.daAdmin,
+              available: async (media) => !!(await localMediaFile(contentDir, media)),
+            }));
+          }
           await client.putSource(org, site, daPath, buffer, getContentType(ext));
           log.info(`  ✓ ${daPath}`);
           return { ok: true };

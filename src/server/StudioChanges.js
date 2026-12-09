@@ -23,13 +23,15 @@ import {
 import { getValidToken } from '../content/da-auth.js';
 import StudioDaAuth from './StudioDaAuth.js';
 import {
-  readImportBaseline, readImportedContent, readContentBaseline, saveContentBaseline,
+  readImportBaseline, readImportedContent, readContentBaseline, saveContentBaseline, fetchSiteMedia,
 } from '../content/site-import.js';
+import { localMediaFile, mediaReferences, toDaHtml } from '../content/content-media.js';
 
 const execute = promisify(execFile);
 const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const MAX_FILE = 8 * 1024 * 1024;
+const MAX_MEDIA = 20 * 1024 * 1024;
 const DA_CONNECTION = '.aem-studio-da.json';
 const secret = (file) => file.split('/').some((part) => /^\.env(?:\.|$)|^\.hlx$|^\.da-token|^\.hlx-token|^id_(?:rsa|ed25519)|\.(?:pem|key)$/i.test(part));
 const excluded = (file) => file === 'content' || file.startsWith('content/') || secret(file);
@@ -316,7 +318,11 @@ export default class StudioChanges {
       const local = await this.local(directory, file);
       const hash = local === null ? null : digest(local);
       const known = Object.hasOwn(baseline, file);
-      if (!known || hash !== baseline[file]) {
+      // Pages uploaded before media addresses were rewritten for DA still need a fixed upload.
+      const brokenMedia = known && local !== null && hash === baseline[file]
+        && Object.hasOwn(config?.synced || {}, file) && !Object.hasOwn(config?.uploaded || {}, file)
+        && mediaReferences(local.toString('utf8'), file).length > 0;
+      if (!known || hash !== baseline[file] || brokenMedia) {
         let status = known ? 'modified' : 'local';
         if (local === null) {
           status = 'deleted';
@@ -523,6 +529,66 @@ export default class StudioChanges {
     };
   }
 
+  /**
+   * Returns a content file as DA should store it. Pages reference media by absolute DA URL;
+   * the local relative addresses only work on the local server.
+   */
+  // eslint-disable-next-line class-methods-use-this
+  async daForm(state, file, bytes, available) {
+    if (bytes === null || !file.endsWith('.html')) {
+      return bytes;
+    }
+    const html = bytes.toString('utf8');
+    const converted = await toDaHtml(html, {
+      page: file, org: state.org, site: state.site, daAdmin: resolveDaAdmin(), available,
+    });
+    return converted === html ? bytes : Buffer.from(converted);
+  }
+
+  /**
+   * Decides which media referenced by pages can be addressed in DA: local files, files that DA
+   * already has, and, for imported sites, images downloaded from the published site.
+   * upload() sends the media DA is missing; call it before uploading the pages.
+   */
+  mediaResolver(client, state, { fetchSite = true } = {}) {
+    const directory = path.join(this.directory, 'content');
+    const plan = new Map();
+    const resolve = async (daPath) => {
+      const file = await localMediaFile(directory, daPath);
+      if (file) {
+        return { file };
+      }
+      if (await client.exists(state.org, state.site, daPath)) {
+        return { remote: true };
+      }
+      const data = fetchSite
+        ? await fetchSiteMedia(this.directory, daPath).catch(() => null) : null;
+      return data ? { data } : null;
+    };
+    const available = async (daPath) => {
+      if (!plan.has(daPath)) {
+        plan.set(daPath, resolve(daPath));
+      }
+      return !!(await plan.get(daPath));
+    };
+    const upload = async () => {
+      for (const [daPath, pending] of plan) {
+        // eslint-disable-next-line no-await-in-loop
+        const entry = await pending;
+        if (entry && !entry.remote) {
+          // eslint-disable-next-line no-await-in-loop
+          const data = entry.data || await fs.promises.readFile(entry.file);
+          if (data.length > MAX_MEDIA) {
+            throw fail(409, `${daPath} is larger than 20 MB. DA does not accept images that large.`);
+          }
+          // eslint-disable-next-line no-await-in-loop
+          await client.putSource(state.org, state.site, daPath, data, getContentType(daPath.split('.').pop()));
+        }
+      }
+    };
+    return { available, upload };
+  }
+
   async publish(target, body) {
     if (!['code', 'content'].includes(target)) {
       throw fail(400, 'Choose code or content changes.');
@@ -597,43 +663,56 @@ export default class StudioChanges {
     const config = await this.httpConfig();
     const token = await this.publishingToken();
     const client = new DaClient(token);
+    const media = this.mediaResolver(client, state);
     const pending = [];
     for (const file of review.files) {
       // eslint-disable-next-line no-await-in-loop
       const remote = await client.getSource(state.org, state.site, `/${file.path}`);
       // eslint-disable-next-line no-await-in-loop
       const remoteHash = remote ? digest(Buffer.from(await remote.arrayBuffer())) : null;
-      if (remoteHash !== file.remoteHash && remoteHash !== file.hash) {
-        throw fail(409, `DA changed at /${file.path}. Review it again before uploading. Nothing was forced.`);
-      }
       // eslint-disable-next-line no-await-in-loop
       const local = await this.local(path.join(this.directory, 'content'), file.path);
       if ((local === null ? null : digest(local)) !== file.hash) {
         throw fail(409, 'Local content changed after review. Refresh and review it again.');
       }
-      pending.push({ ...file, local, alreadySynced: remoteHash === file.hash });
+      // eslint-disable-next-line no-await-in-loop
+      const upload = await this.daForm(state, file.path, local, media.available);
+      const target = upload === null ? null : digest(upload);
+      if (remoteHash !== file.remoteHash && remoteHash !== target) {
+        throw fail(409, `DA changed at /${file.path}. Review it again before uploading. Nothing was forced.`);
+      }
+      pending.push({
+        ...file, local, upload, alreadySynced: remoteHash === target,
+      });
     }
     if ((await this.httpContent()).revision !== state.revision) {
       throw fail(409, 'The content or DA destination changed. Review the selection again.');
     }
     try {
+      await media.upload();
       for (const file of pending.filter((entry) => !entry.alreadySynced)) {
         if (file.local === null) {
           // eslint-disable-next-line no-await-in-loop
           await client.deleteSource(state.org, state.site, `/${file.path}`);
         } else {
           // eslint-disable-next-line no-await-in-loop
-          await client.putSource(state.org, state.site, `/${file.path}`, file.local, 'text/html');
+          await client.putSource(state.org, state.site, `/${file.path}`, file.upload, 'text/html');
         }
       }
-    } catch {
-      throw fail(502, 'DA upload did not finish. Refresh and retry the reviewed selection; completed uploads are recognized.');
+    } catch (error) {
+      throw error.status ? error : fail(502, 'DA upload did not finish. Refresh and retry the reviewed selection; completed uploads are recognized.');
     }
     if (digest(JSON.stringify(await this.httpConfig())) !== state.configuration) {
       throw fail(409, 'The DA connection changed while uploading. Review before retrying.');
     }
     for (const file of pending) {
       config.synced[file.path] = file.hash;
+      config.uploaded = { ...config.uploaded };
+      if (file.upload === null) {
+        delete config.uploaded[file.path];
+      } else {
+        config.uploaded[file.path] = digest(file.upload);
+      }
       if (file.local !== null) {
         // Keep visual edit history without making an optional cache a publishing gate.
         // eslint-disable-next-line no-await-in-loop
@@ -651,6 +730,8 @@ export default class StudioChanges {
     }
     const directory = path.join(this.directory, 'content');
     const client = new DaClient(token);
+    // Local media is published with the content files themselves; nothing extra is uploaded.
+    const { available } = this.mediaResolver(client, state, { fetchSite: false });
     const pending = [];
     for (const file of state.files) {
       // eslint-disable-next-line no-await-in-loop
@@ -659,20 +740,29 @@ export default class StudioChanges {
       const remote = await client.getSource(state.org, state.site, `/${file.path}`);
       // eslint-disable-next-line no-await-in-loop
       const remoteHash = remote ? digest(Buffer.from(await remote.arrayBuffer())) : null;
-      let before = null;
+      const before = [];
       if (file.status !== 'added') {
         // eslint-disable-next-line no-await-in-loop
-        before = digest((await git.readBlob({
+        const blob = Buffer.from((await git.readBlob({
           fs, dir: directory, oid: state.baseline, filepath: file.path,
         })).blob);
+        // DA holds the last pushed version in its DA form; older pushes stored it verbatim.
+        // eslint-disable-next-line no-await-in-loop
+        before.push(digest(blob), digest(await this.daForm(state, file.path, blob, available)));
       }
-      if (remoteHash !== before && remoteHash !== file.hash) {
+      // eslint-disable-next-line no-await-in-loop
+      const upload = await this.daForm(state, file.path, local, available);
+      const target = upload === null ? null : digest(upload);
+      const accepted = [target, file.hash, ...(file.status === 'added' ? [null] : before)];
+      if (!accepted.includes(remoteHash)) {
         throw fail(409, `DA has newer or different content at /${file.path}. Merge it in your terminal before publishing. Nothing was forced.`);
       }
       if ((local === null ? null : digest(local)) !== file.hash) {
         throw fail(409, 'Content changed during review. Refresh Changes and try again.');
       }
-      pending.push({ ...file, local, alreadySynced: remoteHash === file.hash });
+      pending.push({
+        ...file, local, upload, alreadySynced: remoteHash === target,
+      });
     }
     if ((await this.content()).revision !== state.revision) {
       throw fail(409, 'Content changed during review. Refresh Changes and try again.');
@@ -714,7 +804,7 @@ export default class StudioChanges {
           await client.deleteSource(state.org, state.site, `/${file.path}`);
         } else {
           // eslint-disable-next-line no-await-in-loop
-          await client.putSource(state.org, state.site, `/${file.path}`, file.local, getContentType(file.path.split('.').pop()));
+          await client.putSource(state.org, state.site, `/${file.path}`, file.upload, getContentType(file.path.split('.').pop()));
         }
       }
     } catch {
