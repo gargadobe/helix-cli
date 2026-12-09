@@ -750,22 +750,21 @@ function initChrome() {
   }
   undoButton?.addEventListener('click', () => history());
   redoButton?.addEventListener('click', () => history(true));
-}
-
-saveButton.addEventListener('click', save);
-reloadButton.addEventListener('click', () => pagePath && load(pagePath));
-$('#page-form').addEventListener('submit', (event) => {
-  event.preventDefault();
-  load(pageInput.value);
-});
-window.addEventListener('keydown', onShortcut);
-window.addEventListener('beforeunload', (event) => {
-  if (dirty) {
+  saveButton.addEventListener('click', save);
+  reloadButton.addEventListener('click', () => pagePath && load(pagePath));
+  $('#page-form').addEventListener('submit', (event) => {
     event.preventDefault();
-    // eslint-disable-next-line no-param-reassign
-    event.returnValue = '';
-  }
-});
+    load(pageInput.value);
+  });
+  window.addEventListener('keydown', onShortcut);
+  window.addEventListener('beforeunload', (event) => {
+    if (dirty) {
+      event.preventDefault();
+      // eslint-disable-next-line no-param-reassign
+      event.returnValue = '';
+    }
+  });
+}
 
 const studio = {
   route,
@@ -812,7 +811,6 @@ async function startStudio() {
   if (document.body.hasAttribute('data-studio-launcher')) {
     ({ token } = await request(`${route}/session`));
     initSites(studio);
-    $('#workspace-switcher').click();
     return;
   }
   if (document.body.dataset.developerTools === 'enabled') {

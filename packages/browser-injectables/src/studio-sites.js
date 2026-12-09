@@ -14,20 +14,23 @@ import { icon, iconButton } from './studio-icons.js';
 // eslint-disable-next-line import/prefer-default-export
 export function initSites(studio) {
   const trigger = document.querySelector('#workspace-switcher');
-  if (!trigger) {
+  const launcher = document.querySelector('[data-studio-launcher] > main');
+  if (!trigger && !launcher) {
     return;
   }
-  const dashboard = document.createElement('dialog');
+  const dashboard = launcher || document.createElement('dialog');
   dashboard.id = 'sites-dashboard';
-  dashboard.className = 'studio-dialog sites-dashboard';
+  dashboard.className = launcher ? 'sites-dashboard' : 'studio-dialog sites-dashboard';
   dashboard.setAttribute('aria-labelledby', 'sites-title');
   dashboard.innerHTML = `
-    <header class="sites-heading"><div><span class="sites-product">AEM Studio</span><h2 id="sites-title">Your local sites</h2>
-    <p>Pick up a project, or start something new. Your files stay on this computer.</p></div></header>
+    <header class="sites-heading"><div>${launcher
+    ? '<span class="sites-product">No project open</span><h1 id="sites-title">Local sites</h1><p>Open an existing AEM project or create a new one. Your files stay on this computer.</p>'
+    : '<span class="sites-product">AEM Studio</span><h2 id="sites-title">Your local sites</h2><p>Pick up a project, or start something new. Your files stay on this computer.</p>'}</div></header>
     <div class="sites-tools"><label class="search"><span class="sr-only">Search local sites</span>
     <input id="sites-search" type="search" placeholder="Search sites or folders" autocomplete="off"></label>
     <button type="button" class="quiet" id="sites-refresh">Refresh</button>
-    <button type="button" class="primary" id="sites-add" aria-expanded="false" aria-controls="sites-form">Add site</button></div>
+    ${launcher ? '<button type="button" class="quiet" id="sites-existing" aria-expanded="false" aria-controls="sites-form">Open existing project</button>' : ''}
+    <button type="button" class="primary" id="sites-add" aria-expanded="false" aria-controls="sites-form">${launcher ? 'Create new project' : 'Add site'}</button></div>
     <p id="sites-error" class="sites-error" role="alert" hidden></p>
     <form id="sites-form" class="sites-form" hidden>
       <h3>Add a local site</h3>
@@ -47,9 +50,11 @@ export function initSites(studio) {
     <ul class="sites-list" aria-label="Local Studio sites"></ul>
     <footer class="sites-footer"><span class="hint">Local projects. Real EDS previews. Publish only when you choose.</span>
     <details><summary>Storage details</summary><span class="hint" id="sites-storage"></span></details></footer>`;
-  const close = iconButton('close', 'Close local sites');
-  dashboard.querySelector('.sites-heading').append(close);
-  document.body.append(dashboard);
+  const close = launcher ? null : iconButton('close', 'Close local sites');
+  if (close) {
+    dashboard.querySelector('.sites-heading').append(close);
+    document.body.append(dashboard);
+  }
   const $ = (selector) => dashboard.querySelector(selector);
   const form = $('#sites-form');
   const error = $('#sites-error');
@@ -57,6 +62,8 @@ export function initSites(studio) {
   const search = $('#sites-search');
   const mode = $('#sites-mode');
   const directory = $('#sites-directory');
+  const existing = $('#sites-existing');
+  let setupTrigger = $('#sites-add');
   $('.sites-tools .search').prepend(icon('search'));
   $('#sites-refresh').prepend(icon('refresh'));
   $('#sites-add').prepend(icon('add'));
@@ -82,11 +89,12 @@ export function initSites(studio) {
   };
   const toggleForm = (open) => {
     form.hidden = !open;
-    $('#sites-add').setAttribute('aria-expanded', String(open));
+    $('#sites-add').setAttribute('aria-expanded', String(open && setupTrigger === $('#sites-add')));
+    existing?.setAttribute('aria-expanded', String(open && setupTrigger === existing));
     if (open) {
       directory.focus();
     } else {
-      $('#sites-add').focus();
+      setupTrigger.focus();
     }
   };
   const openSite = (site) => async () => {
@@ -170,7 +178,7 @@ export function initSites(studio) {
       const item = document.createElement('li');
       item.className = 'empty';
       item.textContent = query ? 'No matching sites. Try another name or folder.'
-        : 'No sites loaded. Refresh to try again, or add an existing project.';
+        : 'No local sites yet. Open an existing project or create a new one.';
       list.append(item);
     }
     controls();
@@ -186,7 +194,7 @@ export function initSites(studio) {
     try {
       state = await studio.request(`${studio.route}/sites`);
       $('#sites-storage').textContent = `Site registry: ${state.registry}. Project content stays in its own folder.`;
-      if (!directory.value) {
+      if (!directory.value && (!launcher || mode.value === 'create')) {
         directory.value = `${state.defaultDirectory}/my-site`;
       }
       status.textContent = `${state.sites.length} local site${state.sites.length === 1 ? '' : 's'}`;
@@ -199,7 +207,7 @@ export function initSites(studio) {
       controls();
     }
   };
-  close.addEventListener('click', () => {
+  close?.addEventListener('click', () => {
     if (!working) {
       dashboard.close();
     }
@@ -210,22 +218,48 @@ export function initSites(studio) {
     }
   });
   dashboard.addEventListener('close', () => trigger.focus({ preventScroll: true }));
-  trigger.addEventListener('click', () => {
+  trigger?.addEventListener('click', () => {
     dashboard.showModal();
     search.focus();
     refresh();
   });
   $('#sites-refresh').addEventListener('click', refresh);
-  $('#sites-add').addEventListener('click', () => toggleForm(form.hidden));
   $('#sites-cancel').addEventListener('click', () => toggleForm(false));
   search.addEventListener('input', render);
-  mode.addEventListener('change', () => {
+  const updateSetup = () => {
     const create = mode.value === 'create';
+    if (launcher && state) {
+      const suggested = `${state.defaultDirectory}/my-site`;
+      if (create && !directory.value) {
+        directory.value = suggested;
+      } else if (!create && directory.value === suggested) {
+        directory.value = '';
+      }
+    }
     $('#sites-submit').textContent = create ? 'Create and open' : 'Open project';
     $('#sites-setup-help').textContent = create
       ? 'Creates the official Adobe boilerplate in a new folder. Add an EDS URL to import its pages over HTTP, or leave it empty for starter content.'
       : 'Choose a local EDS code project with Git already initialized. Add its preview/live URL if content has not been imported. Existing local content is preserved.';
+  };
+  const chooseSetup = (button, value) => {
+    const open = form.hidden || setupTrigger !== button;
+    setupTrigger = button;
+    mode.value = value;
+    updateSetup();
+    toggleForm(open);
+  };
+  $('#sites-add').addEventListener('click', (event) => {
+    if (launcher) {
+      chooseSetup(event.currentTarget, 'create');
+    } else {
+      toggleForm(form.hidden);
+    }
   });
+  existing?.addEventListener('click', (event) => chooseSetup(event.currentTarget, 'existing'));
+  if (launcher) {
+    refresh();
+  }
+  mode.addEventListener('change', updateSetup);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (working || !form.reportValidity()) {

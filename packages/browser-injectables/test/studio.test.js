@@ -17,23 +17,60 @@ import {
   sectionStyle, setSectionStyle, toDiv, toTable,
 } from '../src/studio-model.js';
 
+async function waitFor(condition) {
+  const deadline = Date.now() + 5000;
+  while (!condition()) {
+    if (Date.now() > deadline) {
+      throw new Error('Studio did not reach the expected state.');
+    }
+    // eslint-disable-next-line no-await-in-loop
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10);
+    });
+  }
+}
+
+describe('Studio launcher browser', () => {
+  it('offers project setup without mounting an editor', async () => {
+    const frame = document.createElement('iframe');
+    frame.srcdoc = `<!doctype html><body data-studio-launcher>
+      <main id="sites-dashboard"></main><p id="status"></p>
+      <script type="module">
+        window.fetch = async (url) => ({
+          ok: true,
+          async json() {
+            return url.endsWith('/session') ? { token: 'launcher-token', project: null }
+              : { sites: [], defaultDirectory: '/projects' };
+          },
+        });
+        await import(${JSON.stringify(new URL('../src/studio.js', import.meta.url).href)});
+      </script>`;
+    document.body.append(frame);
+    try {
+      await waitFor(() => frame.contentDocument?.querySelector('.sites-list .empty'));
+      const doc = frame.contentDocument;
+      const dashboard = doc.querySelector('main');
+      assert.equal(dashboard.querySelector('h1')?.textContent, 'Local sites');
+      assert.isNull(doc.querySelector('#document, dialog[open]'));
+      const mode = dashboard.querySelector('#sites-mode');
+      const directory = dashboard.querySelector('#sites-directory');
+      dashboard.querySelector('#sites-add').click();
+      assert.equal(mode.value, 'create');
+      assert.equal(directory.value, '/projects/my-site');
+      dashboard.querySelector('#sites-existing').click();
+      assert.equal(mode.value, 'existing');
+      assert.equal(directory.value, '');
+      assert.isFalse(dashboard.querySelector('#sites-form').hidden);
+    } finally {
+      frame.remove();
+    }
+  });
+});
+
 describe('Local content Studio browser', () => {
   let frame;
   let doc;
   let editor;
-
-  async function waitFor(condition) {
-    const deadline = Date.now() + 5000;
-    while (!condition()) {
-      if (Date.now() > deadline) {
-        throw new Error('Studio did not reach the expected state.');
-      }
-      // eslint-disable-next-line no-await-in-loop
-      await new Promise((resolve) => {
-        setTimeout(resolve, 10);
-      });
-    }
-  }
 
   function edit(text) {
     editor.querySelector('p').textContent = text;

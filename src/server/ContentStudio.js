@@ -70,10 +70,9 @@ const SHELL_HEAD = `<!doctype html>
 const LAUNCHER = `${SHELL_HEAD}
 <body class="studio" data-studio-launcher>
 <header class="topbar"><strong>AEM Studio</strong></header>
-<main class="welcome"><h1>Start with a local site</h1>
-<p>Open an existing AEM project or create a new one when you're ready.</p>
-<div><button type="button" class="primary" id="workspace-switcher" aria-haspopup="dialog" aria-controls="sites-dashboard">Local sites</button></div>
-<p id="status" role="status" hidden></p></main></body></html>`;
+<main id="sites-dashboard" class="sites-dashboard" aria-labelledby="sites-title">
+<h1 id="sites-title">Local sites</h1><p>No project open.</p></main>
+<p id="status" role="status" hidden></p></body></html>`;
 
 const SHELL = `${SHELL_HEAD}
 <body class="studio"><a class="skip-link" href="#studio-workspace">Skip to workspace</a><header class="topbar">

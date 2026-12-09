@@ -64,7 +64,10 @@ describe('Local-first development', () => {
     const base = `${origin}/.aem/cli/studio`;
     const shell = await fetch(base);
     assert.equal(shell.status, 200);
-    assert.match(await shell.text(), /data-studio-launcher/);
+    const html = await shell.text();
+    assert.match(html, /<main id="sites-dashboard"/);
+    assert.match(html, /No project open/);
+    assert.doesNotMatch(html, /id="document"|id="workspace-switcher"/);
     assert.equal((await (await fetch(`${base}/session`)).json()).project, null);
     assert.equal((await fetch(`${base}/studio.js`)).status, 200);
     assert.equal((await fetch(`${base}/page?path=/`)).status, 404);
