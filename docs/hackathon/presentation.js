@@ -43,8 +43,12 @@
     });
     document.body.classList.toggle('overview', overview);
     $('#overview-toggle').setAttribute('aria-pressed', String(overview));
-    $('#counter').textContent = `${index + 1} / ${slides.length}`;
-    $('#progress').style.transform = `scaleX(${(index + 1) / slides.length})`;
+    const mainCount = slides.filter((slide) => !slide.hasAttribute('data-appendix')).length;
+    const inAppendix = slides[index].hasAttribute('data-appendix');
+    $('#counter').textContent = inAppendix
+      ? `Appendix ${index + 1 - mainCount} / ${slides.length - mainCount}`
+      : `${index + 1} / ${mainCount}`;
+    $('#progress').style.transform = `scaleX(${Math.min(1, (index + 1) / mainCount)})`;
     $('#previous').disabled = index === 0;
     $('#next').disabled = index === slides.length - 1;
     select.value = index;

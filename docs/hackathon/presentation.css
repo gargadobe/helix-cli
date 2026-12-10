@@ -315,3 +315,9 @@ kbd { font-size: .8em; margin-left: var(--space-xs); color: var(--color-muted); 
   .story-beats button strong { font-family: var(--font-display); }
   .js .story-beats p { display: block; font-size: 10pt; margin-top: 1mm; }
 }
+
+.team { display: flex; gap: var(--space-xl); margin: var(--space-lg) 0; }
+.team dt { font-size: var(--text-sm); color: var(--color-muted); text-transform: uppercase; letter-spacing: .08em; }
+.team dd { margin: 2px 0 0; font: 600 clamp(1.2rem, 2vw, 1.8rem) var(--font-display); color: var(--color-ink); }
+.slide.appendix .intro:first-child { color: var(--color-accent); }
+.slide[data-appendix] { border-top: 3px dashed var(--color-rule); }
