@@ -226,10 +226,16 @@ Authored sample:\n${sample.html}`;
     }
   }
 
-  async preview(id, { current, source, requestId = '' }) {
+  async preview(id, {
+    current, source, requestId = '', page, index,
+  }) {
     this.folder(id);
     const record = await this.record(id);
-    return this.workbench.renderSample({ ...record, requestId, starter: false }, {
+    const sample = page === undefined ? { ...record, requestId, starter: false }
+      : await this.workbench.resolve({
+        name: record.name, page, index: index ?? record.index, requestId,
+      });
+    return this.workbench.renderSample(sample, {
       ...(current === 'true' ? {} : {
         blockBase: `${ROUTE}/${id}/${source === 'original' ? 'original' : 'files'}/blocks/${record.name}`,
       }),

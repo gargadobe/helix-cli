@@ -160,11 +160,10 @@ export function initBlockVariants(studio) {
       const resource = selected ? `/variants/${selected.id}/preview` : '/developer/playground';
       const url = new URL(`${studio.route}${resource}`, window.location.origin);
       url.searchParams.set('requestId', stage.requestId);
-      if (!selected) {
-        Object.entries(context).forEach(([key, value]) => url.searchParams.set(key, String(value)));
-      } else if (index === 0) {
+      Object.entries(context).forEach(([key, value]) => url.searchParams.set(key, String(value)));
+      if (selected && index === 0) {
         url.searchParams.set('current', 'true');
-      } else {
+      } else if (selected) {
         url.searchParams.set('source', source);
       }
       const selectedTitle = source === 'original' ? 'Original snapshot' : selected?.title;
