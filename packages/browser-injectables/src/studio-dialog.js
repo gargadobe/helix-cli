@@ -10,6 +10,8 @@
  * governing permissions and limitations under the License.
  */
 
+import { createComparisonDocuments } from './studio-comparison.js';
+
 // eslint-disable-next-line import/prefer-default-export
 export function createDialog() {
   const dialog = document.createElement('dialog');
@@ -22,6 +24,26 @@ export function createDialog() {
   title.id = 'dialog-title';
   const description = document.createElement('p');
   description.id = 'dialog-description';
+  const comparison = document.createElement('details');
+  comparison.className = 'dialog-comparison';
+  comparison.hidden = true;
+  const review = document.createElement('summary');
+  review.textContent = 'Review page changes';
+  const columns = document.createElement('div');
+  columns.className = 'dialog-comparison-columns';
+  for (const [side, text] of [['before', 'DA source'], ['after', 'Saved locally']]) {
+    const section = document.createElement('section');
+    const heading = document.createElement('h3');
+    heading.textContent = text;
+    const frame = document.createElement('iframe');
+    frame.title = text;
+    frame.dataset.side = side;
+    frame.setAttribute('sandbox', 'allow-same-origin');
+    frame.referrerPolicy = 'no-referrer';
+    section.append(heading, frame);
+    columns.append(section);
+  }
+  comparison.append(review, columns);
   const field = document.createElement('label');
   field.className = 'dialog-field';
   const label = document.createElement('span');
@@ -39,7 +61,7 @@ export function createDialog() {
   submit.value = 'confirm';
   field.append(label, input);
   actions.append(cancel, submit);
-  form.append(title, description, field, actions);
+  form.append(title, description, comparison, field, actions);
   dialog.append(form);
   document.body.append(dialog);
   let pending = false;
@@ -62,6 +84,22 @@ export function createDialog() {
     const previous = document.activeElement;
     title.textContent = options.title;
     description.textContent = options.description || '';
+    comparison.hidden = !options.comparison;
+    comparison.open = Boolean(options.comparison);
+    dialog.classList.toggle('dialog-review', Boolean(options.comparison));
+    const documents = options.comparison
+      ? createComparisonDocuments(
+        options.comparison.before || '<p>No earlier DA page.</p>',
+        options.comparison.after || '<p>This page was deleted locally.</p>',
+        options.comparison.file,
+      ) : null;
+    comparison.querySelectorAll('iframe').forEach((frame) => {
+      if (documents) {
+        frame.setAttribute('srcdoc', documents[frame.dataset.side]);
+      } else {
+        frame.removeAttribute('srcdoc');
+      }
+    });
     label.textContent = options.label || '';
     field.hidden = !options.label;
     input.disabled = field.hidden;

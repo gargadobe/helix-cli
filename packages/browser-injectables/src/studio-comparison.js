@@ -220,7 +220,13 @@ function contentChanges(before, after) {
   return changes;
 }
 
-// eslint-disable-next-line import/prefer-default-export
+export function createComparisonDocuments(beforeHtml, afterHtml, file) {
+  const before = authoringBody(beforeHtml, file);
+  const after = authoringBody(afterHtml, file);
+  contentChanges(before, after);
+  return { before: authoringDocument(before), after: authoringDocument(after) };
+}
+
 export function createContentComparison(studio, reviewFile) {
   const pane = document.querySelector('#preview')?.closest('.pane');
   if (!pane) {

@@ -923,6 +923,17 @@ iframe { width: 100%; height: 100%; border: 0; background: var(--gray-25); }
 .studio-dialog::backdrop { background: var(--backdrop); }
 .studio-dialog h2 { margin: 0 0 var(--space-md); font-size: 20px; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
 .studio-dialog p { margin: 0; font-size: 14px; line-height: 1.6; color: var(--gray-700); overflow-wrap: anywhere; }
+.studio-dialog #dialog-description { white-space: pre-line; }
+.studio-dialog.dialog-review { width: min(760px, calc(100% - 32px)); }
+.dialog-comparison { margin-top: var(--space-lg); }
+.dialog-comparison summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.dialog-comparison-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-md); margin-top: var(--space-md); }
+.dialog-comparison h3 { margin: 0 0 var(--space-sm); font-size: 12px; font-weight: 600; color: var(--gray-700); }
+.dialog-comparison iframe { display: block; width: 100%; height: clamp(120px, 22dvh, 220px); border: 1px solid var(--gray-200); border-radius: var(--radius); background: var(--gray-25); }
+.dialog-review .dialog-actions { position: sticky; bottom: 0; padding-top: var(--space-sm); background: var(--gray-25); }
+@media (width <= 600px) {
+  .dialog-comparison-columns { grid-template-columns: 1fr; }
+}
 .dialog-field { display: flex; flex-direction: column; gap: var(--space-sm); margin-top: var(--space-xl); font-size: 13px; font-weight: 600; }
 .dialog-field[hidden] { display: none; }
 .dialog-field input { width: 100%; font-weight: 400; }

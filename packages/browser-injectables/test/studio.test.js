@@ -1181,7 +1181,7 @@ describe('Local content Studio browser', () => {
       files: [{ path: 'index.html' }],
     };
     let id = 0;
-    const perform = async (name, args = {}, confirmation = true) => {
+    const perform = async (name, args = {}, confirmation = true, inspect = null) => {
       id += 1;
       frame.contentWindow.agentState.actions = [{
         id: String(id),
@@ -1192,6 +1192,10 @@ describe('Local content Studio browser', () => {
         revision: frame.contentWindow.model.revision,
       }];
       if (confirmation) {
+        if (inspect) {
+          await waitFor(() => doc.querySelector('dialog[open]'));
+          inspect(doc.querySelector('dialog[open]'));
+        }
         await answerDialog(true);
       }
       await waitFor(() => frame.contentWindow.agentActionResults?.length === id);
@@ -1208,7 +1212,10 @@ describe('Local content Studio browser', () => {
     assert.include(frame.contentWindow.model.html, 'Demo Card');
     assert.notInclude(frame.contentWindow.model.html, 'data-studio-selected');
     assert.include(doc.querySelector('#agent-current-page').textContent, 'Saved locally');
-    await perform('push_to_da');
+    await perform('push_to_da', {}, true, (dialog) => {
+      assert.notInclude(dialog.querySelector('#dialog-description').textContent, '<main>');
+      assert.include(dialog.querySelector('[data-side="after"]').srcdoc, 'Inserted demo-card');
+    });
     assert.deepEqual(frame.contentWindow.reviewedContent.paths, ['index.html']);
     assert.deepEqual(frame.contentWindow.publishedContent.paths, ['index.html']);
     await perform('eds_preview', {}, false);

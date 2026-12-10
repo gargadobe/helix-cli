@@ -20,9 +20,16 @@ const savedPage = (studio) => {
     throw Error('Save the current editor draft before DA or EDS operations.');
   }
 };
-const confirm = async (studio, title, description, confirmLabel, danger = false) => {
+const confirm = async (
+  studio,
+  title,
+  description,
+  confirmLabel,
+  danger = false,
+  comparison = null,
+) => {
   if (!await studio.confirm({
-    title, description, confirmLabel, danger,
+    title, description, confirmLabel, danger, ...(comparison ? { comparison } : {}),
   })) {
     throw Error('The author cancelled this Studio action.');
   }
@@ -160,9 +167,10 @@ export async function executeStudioAction(studio, action, isActive = () => true)
     await ask(
       studio,
       'Push this page to DA?',
-      `Only ${file} is uploaded to ${content.destination}. This updates DA source, not the live site.\n\nBefore:\n${(diff.before || '(new page)').slice(0, 2000)}\n\nAfter:\n${(diff.after || '(deleted)').slice(0, 2000)}`,
+      `Upload only ${file} to ${content.destination}.\nThis updates DA source. The live site is unchanged.`,
       'Push to DA',
       true,
+      { file, before: diff.before, after: diff.after },
     );
     savedPage(studio);
     if (studio.pagePath !== page.path || studio.revision !== page.revision) {
