@@ -72,6 +72,68 @@ describe('Studio native agent conversation', () => {
     assert.deepEqual(children[0].requests[1].params, { cwd: '/test/project', mcpServers: [] });
   });
 
+  it('resumes a previous session by ID, replaying its history when the agent can load it', async () => {
+    capabilities = { loadSession: true };
+    const connecting = bridge.connect('opencode', { sessionId: 'ses_old-1' });
+    await tick();
+    await tick();
+    const child = children[0];
+    const load = child.requests.find((request) => request.method === 'session/load');
+    assert.deepEqual(load.params, { sessionId: 'ses_old-1', cwd: '/test/project', mcpServers: [] });
+    assert.equal(child.requests.some((request) => request.method === 'session/new'), false);
+    child.notify({ sessionUpdate: 'user_message_chunk', messageId: 'u1', content: { type: 'text', text: 'Make the hero ' } });
+    child.notify({ sessionUpdate: 'user_message_chunk', messageId: 'u1', content: { type: 'text', text: 'blue' } });
+    child.notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done, the hero is blue.' } });
+    child.notify({ sessionUpdate: 'user_message_chunk', messageId: 'u2', content: { type: 'text', text: 'Thanks' } });
+    await tick();
+    child.reply(load.id, {});
+    const snapshot = await connecting;
+    assert.equal(snapshot.state, 'ready');
+    assert.equal(snapshot.sessionId, 'ses_old-1');
+    assert.deepEqual(snapshot.events.filter(({ type }) => ['user', 'assistant'].includes(type))
+      .map(({ type, text }) => [type, text]), [
+      ['user', 'Make the hero blue'], ['assistant', 'Done, the hero is blue.'], ['user', 'Thanks'],
+    ]);
+    assert.match(snapshot.events.at(-1).text, /Resumed session ses_old-1/);
+    // Live user chunks outside a replay are ignored; Studio records its own messages.
+    child.notify({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'echo' } });
+    await tick();
+    assert.doesNotMatch(JSON.stringify(bridge.snapshot().events), /echo/);
+    bridge.send('Now make it green');
+    const prompt = child.requests.find((request) => request.method === 'session/prompt');
+    assert.equal(prompt.params.sessionId, 'ses_old-1');
+  });
+
+  it('continues a session without replay when the agent only supports resume', async () => {
+    capabilities = { sessionCapabilities: { resume: {} } };
+    const connecting = bridge.connect('copilot', { sessionId: '4b1e2a90-aaaa' });
+    await tick();
+    await tick();
+    const child = children[0];
+    const resume = child.requests.find((request) => request.method === 'session/resume');
+    assert.equal(resume.params.sessionId, '4b1e2a90-aaaa');
+    child.reply(resume.id, {});
+    assert.equal((await connecting).sessionId, '4b1e2a90-aaaa');
+  });
+
+  it('rejects invalid session IDs and agents that cannot resume, and reports unknown sessions', async () => {
+    await assert.rejects(bridge.connect('opencode', { sessionId: 'bad id; rm -rf' }), { status: 400 });
+    await assert.rejects(bridge.connect('opencode', { sessionId: '' }), { status: 400 });
+    assert.equal(spawnAgent.callCount, 0);
+    capabilities = {};
+    await assert.rejects(bridge.connect('opencode', { sessionId: 'ses_1' }), { status: 409, message: /cannot resume sessions/ });
+    assert.equal(bridge.snapshot().state, 'disconnected');
+    capabilities = { loadSession: true };
+    const connecting = bridge.connect('opencode', { sessionId: 'ses_missing' });
+    await tick();
+    await tick();
+    const child = children.at(-1);
+    const load = child.requests.find((request) => request.method === 'session/load');
+    child.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: load.id, error: { code: -32002, message: 'Session not found.' } })}\n`);
+    await assert.rejects(connecting, { status: 502, message: /Could not resume session ses_missing: Session not found\. Check the session ID, or start fresh\./ });
+    assert.equal(bridge.snapshot().state, 'disconnected');
+  });
+
   it('streams user-visible output and keeps follow-ups in the same agent session', async () => {
     await bridge.connect('copilot');
     const child = children[0];

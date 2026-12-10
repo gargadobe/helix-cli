@@ -12,11 +12,13 @@
 import { icon } from './studio-icons.js';
 import { renderMarkdown, lineDiff } from './studio-markdown.js';
 import { createDrawDialog } from './studio-draw.js';
+import { createSessionDialog } from './studio-session.js';
 import {
   isBlock, isSection, blockInfo, excerpt,
 } from './studio-model.js';
 
 const LAST_AGENT = 'aem-studio-agent';
+const LAST_SESSION = 'aem-studio-agent-session';
 const AUTO_APPROVE = 'aem-studio-ai-auto';
 
 const TOOL_ICONS = {
@@ -204,6 +206,7 @@ export function initAgentWorkspace(studio) {
   let permissionKey = '';
   let activeAgent = storage.get(LAST_AGENT);
   let pendingApprovals = 0;
+  let resuming = false;
   let epoch = 0;
   let messages = 0;
   let selection = null;
@@ -292,7 +295,8 @@ export function initAgentWorkspace(studio) {
     let indicator = state;
     if (connected) {
       label = {
-        connecting: `Connecting to ${agentName()}…`,
+        connecting: resuming ? `Resuming ${agentName()} session…` : `Connecting to ${agentName()}…`,
+        loading: `Resuming ${agentName()} session…`,
         ready: `${agentName()} · Ready`,
         working: `${agentName()} · ${cancelling ? 'Stopping…' : 'Working…'}`,
       }[state] || state;
@@ -823,6 +827,17 @@ export function initAgentWorkspace(studio) {
     primary.focus();
   }
 
+  const sessions = createSessionDialog();
+  const chooseSession = async (agent) => {
+    const choice = await sessions.choose({
+      name: agentName(agent), sessionId: storage.get(`${LAST_SESSION}:${agent}`) || '',
+    });
+    if (choice) {
+      // eslint-disable-next-line no-use-before-define
+      connect(agent, choice);
+    }
+  };
+
   const resetConversation = () => {
     log.replaceChildren();
     permissions.replaceChildren();
@@ -833,8 +848,9 @@ export function initAgentWorkspace(studio) {
     permissionKey = '';
   };
 
-  const connect = async (agent) => {
+  const connect = async (agent, { sessionId } = {}) => {
     epoch += 1;
+    resuming = !!sessionId;
     const expected = epoch;
     clearTimeout(timer);
     resetConversation();
@@ -849,7 +865,15 @@ export function initAgentWorkspace(studio) {
     setup.hidden = true;
     conversation.hidden = false;
     try {
-      await render(await action('connect', { agent }), expected);
+      const connected = await action('connect', sessionId ? { agent, sessionId } : { agent });
+      if (connected.sessionId) {
+        storage.set(`${LAST_SESSION}:${agent}`, connected.sessionId);
+      }
+      await render(connected, expected);
+      if (expected === epoch) {
+        // eslint-disable-next-line no-use-before-define
+        await showPendingDrafts(expected);
+      }
       if (expected === epoch && storage.get(AUTO_APPROVE) === 'true') {
         await render(await action('auto', { enabled: true }), expected);
       }
@@ -904,7 +928,7 @@ export function initAgentWorkspace(studio) {
           const button = element('button', agent === recommended ? 'primary small' : 'small', 'Connect');
           button.type = 'button';
           button.setAttribute('aria-label', `Connect ${agent.name}`);
-          button.addEventListener('click', () => connect(agent.id));
+          button.addEventListener('click', () => chooseSession(agent.id));
           item.append(button);
         }
         return item;
@@ -1035,6 +1059,36 @@ export function initAgentWorkspace(studio) {
     return controls;
   }
 
+  /**
+   * Shows drawn blocks still waiting for review. Their review cards belong to Studio, not to
+   * the agent's history, so a resumed or new conversation would otherwise not show them.
+   */
+  async function showPendingDrafts(expected = epoch) {
+    let pending;
+    try {
+      ({ drafts: pending } = await studio.request(`${studio.route}/agent/drafts`));
+    } catch {
+      return;
+    }
+    const missing = pending.filter(({ name }) => ![...draftState(name).nodes]
+      .some((node) => node.isConnected && draftState(name).status === 'pending'));
+    if (expected !== epoch || !missing.length) {
+      return;
+    }
+    const card = element('section', 'turn-card');
+    card.dataset.type = 'drafts';
+    const head = element('div', 'turn-head');
+    head.append(icon('pen'), element('strong', '', 'Waiting for your review'), element('span', 'hint', `Block${missing.length === 1 ? '' : 's'} drawn earlier. Review, modify, accept or discard ${missing.length === 1 ? 'it' : 'them'}.`));
+    card.append(head, ...missing.map(({ name }) => {
+      draftState(name).status = 'pending';
+      return draftControls(name);
+    }));
+    log.append(card);
+    current = null;
+    syncView();
+    scrollToEnd();
+  }
+
   const review = element('dialog', 'studio-dialog draft-review');
   review.setAttribute('aria-labelledby', 'draft-title');
   document.body.append(review);
@@ -1066,11 +1120,24 @@ export function initAgentWorkspace(studio) {
     }
   });
 
-  function reviewDraft(name, opener) {
-    if (review.open) {
+  async function reviewDraft(name, opener) {
+    if (review.open || reviewing) {
       return;
     }
     reviewing = { name, opener };
+    let versions;
+    try {
+      ({ versions } = await studio.request(`${studio.route}/agent/draft/${encodeURIComponent(name)}`));
+    } catch (error) {
+      reviewing = null;
+      showError(error);
+      return;
+    }
+    if (review.open) {
+      reviewing = null;
+      return;
+    }
+    let selected = versions.at(-1);
     const title = name.split('-').map((word) => word[0].toUpperCase() + word.slice(1)).join(' ');
     const head = element('div', 'draft-review-head');
     const mark = element('span', 'draw-mark');
@@ -1078,7 +1145,8 @@ export function initAgentWorkspace(studio) {
     const titles = element('div', 'draw-titles');
     const heading = element('h2', '', `Review the ${title} block`);
     heading.id = 'draft-title';
-    titles.append(heading, element('p', '', `Built from your sketch in blocks/${name}/. It joins Blocks only when you accept it.`));
+    const subtitle = element('p');
+    titles.append(heading, subtitle);
     const close = element('button', 'icon-button');
     close.type = 'button';
     close.setAttribute('aria-label', 'Close');
@@ -1086,6 +1154,10 @@ export function initAgentWorkspace(studio) {
     close.addEventListener('click', () => review.close());
     head.append(mark, titles, close);
 
+    const choices = element('div', 'segmented draft-versions');
+    choices.setAttribute('role', 'group');
+    choices.setAttribute('aria-label', 'Block version');
+    choices.hidden = versions.length < 2;
     const widths = element('div', 'segmented icons');
     widths.setAttribute('role', 'group');
     widths.setAttribute('aria-label', 'Preview width');
@@ -1109,16 +1181,16 @@ export function initAgentWorkspace(studio) {
     reload.dataset.tip = 'Reload preview';
     reload.append(icon('refresh'));
     const toolbar = element('div', 'draft-toolbar');
-    toolbar.append(widths, reload, reviewStatus);
+    toolbar.append(choices, widths, reload, reviewStatus);
 
     const loadPreview = () => {
       clearTimeout(reviewTimer);
       reviewRequest = window.crypto.randomUUID();
       const url = new URL(`${studio.route}/developer/playground`, window.location.origin);
-      url.searchParams.set('name', name);
+      url.searchParams.set('name', selected.name);
       url.searchParams.set('requestId', reviewRequest);
       reviewFrame = element('iframe');
-      reviewFrame.title = `${title} block preview`;
+      reviewFrame.title = `${title} block preview, ${selected.label}`;
       reviewFrame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
       reviewFrame.src = url.href;
       stage.replaceChildren(reviewFrame);
@@ -1130,49 +1202,161 @@ export function initAgentWorkspace(studio) {
     };
     reload.addEventListener('click', loadPreview);
 
+    const changes = element('form', 'draft-modify');
+    changes.hidden = true;
+    const changesLabel = element('label', 'draw-label');
+    const notes = element('textarea');
+    notes.id = 'draft-modify-notes';
+    notes.rows = 3;
+    notes.maxLength = 2000;
+    notes.required = true;
+    notes.placeholder = 'Make the title larger and stack the cards on mobile';
+    changesLabel.htmlFor = notes.id;
+    const changesHint = element('p', 'hint', 'The agent edits a copy. This version stays as it is, so you can compare and pick any version.');
+    const changesActions = element('div', 'tools');
+    const cancelChanges = element('button', 'quiet small', 'Cancel');
+    cancelChanges.type = 'button';
+    const createVersion = element('button', 'primary small');
+    createVersion.type = 'submit';
+    createVersion.prepend(icon('sparkles'));
+    changesActions.append(cancelChanges, createVersion);
+    changes.append(changesLabel, notes, changesHint, changesActions);
+
     const actions = element('div', 'dialog-actions');
-    const discard = element('button', 'quiet draft-discard', 'Discard');
+    const discard = element('button', 'quiet draft-discard');
     discard.type = 'button';
-    discard.prepend(icon('delete'));
     const later = element('button', '', 'Decide later');
     later.type = 'button';
     later.addEventListener('click', () => review.close());
-    const accept = element('button', 'primary', 'Accept block');
+    const modify = element('button');
+    modify.type = 'button';
+    modify.setAttribute('aria-expanded', 'false');
+    modify.prepend(icon('pen'), document.createTextNode('Modify'));
+    const accept = element('button', 'primary');
     accept.type = 'button';
-    accept.prepend(icon('check'));
+
+    const sync = () => {
+      const busy = building === name;
+      subtitle.textContent = versions.length > 1
+        ? `${versions.length} versions from your sketch. Accept one to add it to Blocks; the others are deleted.`
+        : `Built from your sketch in blocks/${name}/. It joins Blocks only when you accept it.`;
+      choices.hidden = versions.length < 2;
+      choices.replaceChildren(...versions.map((version) => {
+        const button = element('button', '', version.label);
+        button.type = 'button';
+        button.setAttribute('aria-pressed', String(version === selected));
+        button.addEventListener('click', () => {
+          if (selected !== version) {
+            selected = version;
+            sync();
+            loadPreview();
+          }
+        });
+        return button;
+      }));
+      discard.replaceChildren(icon('delete'), document.createTextNode(versions.length > 1 ? 'Discard all' : 'Discard'));
+      accept.replaceChildren(icon('check'), document.createTextNode(versions.length > 1 ? `Accept ${selected.label}` : 'Accept block'));
+      changesLabel.textContent = `What should change in ${versions.length > 1 ? selected.label : 'this block'}?`;
+      createVersion.replaceChildren(icon('sparkles'), document.createTextNode(`Create version ${versions.length + 1}`));
+      accept.disabled = busy || !selected.ready;
+      modify.disabled = busy || !selected.ready || state !== 'ready';
+      if (modify.disabled && !changes.hidden) {
+        changes.hidden = true;
+        modify.setAttribute('aria-expanded', 'false');
+      }
+      modify.title = state !== 'ready' && !busy ? 'Connect the agent and wait until it is ready to make a new version.' : '';
+      if (busy) {
+        reviewStatus.textContent = 'The agent is still building this block. Wait for it to finish before deciding.';
+      }
+    };
+
+    const showChanges = (show) => {
+      changes.hidden = !show;
+      modify.setAttribute('aria-expanded', String(show));
+      if (show) {
+        notes.focus();
+      }
+    };
+    modify.addEventListener('click', () => showChanges(changes.hidden));
+    cancelChanges.addEventListener('click', () => {
+      showChanges(false);
+      modify.focus();
+    });
+    changes.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const text = notes.value.trim();
+      if (!text || modify.disabled) {
+        return;
+      }
+      const expected = epoch;
+      createVersion.disabled = true;
+      try {
+        const result = await action(`draft/${encodeURIComponent(name)}/modify`, { from: selected.name, notes: text });
+        review.close();
+        studio.showTab('ai');
+        state = 'working';
+        activity = 'thinking';
+        syncView();
+        await render(result, expected);
+        scrollToEnd();
+        poll();
+      } catch (error) {
+        createVersion.disabled = false;
+        reviewStatus.dataset.error = 'true';
+        reviewStatus.textContent = error.message;
+      }
+    });
+
     const decide = async (decision) => {
+      const version = selected;
+      const others = versions.length - 1;
       actions.querySelectorAll('button').forEach((button) => button.setAttribute('disabled', ''));
       try {
-        await action(`draft/${encodeURIComponent(name)}/${decision}`);
+        await action(`draft/${encodeURIComponent(name)}/${decision}`, decision === 'accept' ? { version: version.name } : {});
         draftState(name).status = decision === 'accept' ? 'accepted' : 'discarded';
         syncDraft(name);
         studio.emit('project-changed');
         review.close();
-        studio.message(decision === 'accept'
-          ? `Added ${title} to Blocks. Insert it from the Blocks panel.`
-          : `Discarded ${title} and deleted blocks/${name}/.`);
+        if (decision === 'accept') {
+          studio.message(`Added ${title}${others ? ` (${version.label})` : ''} to Blocks.${others ? ` Deleted the other ${others === 1 ? 'version' : `${others} versions`}.` : ''} Insert it from the Blocks panel.`);
+        } else {
+          studio.message(`Discarded ${title} and deleted ${others ? `all ${versions.length} versions` : `blocks/${name}/`}.`);
+        }
       } catch (error) {
         actions.querySelectorAll('button').forEach((button) => button.removeAttribute('disabled'));
+        sync();
         reviewStatus.dataset.error = 'true';
         reviewStatus.textContent = error.message;
       }
     };
-    accept.addEventListener('click', () => decide('accept'));
+    accept.addEventListener('click', async () => {
+      const others = versions.length - 1;
+      if (!others || await studio.confirm({
+        title: `Accept ${selected.label}?`,
+        description: `${title} is added to Blocks using ${selected.label}. The other ${others === 1 ? 'version is' : `${others} versions are`} deleted. This cannot be undone.`,
+        confirmLabel: `Accept ${selected.label}`,
+      })) {
+        decide('accept');
+      }
+    });
     discard.addEventListener('click', async () => {
       if (await studio.confirm({
-        title: `Discard the ${title} block?`,
-        description: `This deletes blocks/${name}/ and everything the agent wrote there. It cannot be undone.`,
-        confirmLabel: 'Discard block',
+        title: versions.length > 1 ? `Discard all ${versions.length} versions of ${title}?` : `Discard the ${title} block?`,
+        description: versions.length > 1
+          ? `This deletes blocks/${name}/ and every modified version the agent wrote. It cannot be undone.`
+          : `This deletes blocks/${name}/ and everything the agent wrote there. It cannot be undone.`,
+        confirmLabel: versions.length > 1 ? 'Discard all' : 'Discard block',
         danger: true,
       })) {
         decide('discard');
       }
     });
-    actions.append(discard, element('span', 'draft-spacer'), later, accept);
-    review.replaceChildren(head, toolbar, stage, actions);
+    actions.append(discard, element('span', 'draft-spacer'), later, modify, accept);
+    review.replaceChildren(head, toolbar, stage, changes, actions);
+    sync();
     review.showModal();
     loadPreview();
-    accept.focus();
+    (accept.disabled ? later : accept).focus();
   }
 
   const renderSuggestions = () => {

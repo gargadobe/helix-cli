@@ -12,7 +12,7 @@
 import crypto from 'crypto';
 import path from 'path';
 import {
-  lstat, realpath, readFile, writeFile, rename, unlink, mkdir, rm,
+  lstat, realpath, readFile, writeFile, rename, unlink, mkdir,
 } from 'fs/promises';
 import { fileURLToPath } from 'url';
 import express from 'express';
@@ -31,6 +31,7 @@ import StudioDeveloper from './StudioDeveloper.js';
 import StudioBlockWorkbench from './StudioBlockWorkbench.js';
 import StudioBlockVariants from './StudioBlockVariants.js';
 import StudioReset from './StudioReset.js';
+import StudioDrafts from './StudioDrafts.js';
 
 const ROUTE = '/.aem/cli/studio';
 const ASSETS = fileURLToPath(new URL('../../packages/browser-injectables/src/', import.meta.url));
@@ -87,7 +88,7 @@ export function describeSelection(selection) {
   return ` The author has selected ${target}${text ? ` (it begins: "${text}")` : ''}. Apply requests about "this", "the selection" or "this section" to that content.`;
 }
 
-const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-block-variants.js', 'studio-block-thumbnails.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-draw.js', 'studio-markdown.js', 'studio-dialog.js', 'studio-changes.js', 'studio-eds.js', 'studio-reset.js', 'studio-images.js', 'studio-comparison.js', 'studio-sites.js', 'studio-sites.css', 'studio-developer.js', 'studio-developer-checks.js', 'studio-developer.css', 'studio-playground-runtime.js', 'studio.css'];
+const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-block-variants.js', 'studio-block-thumbnails.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-draw.js', 'studio-markdown.js', 'studio-dialog.js', 'studio-changes.js', 'studio-eds.js', 'studio-reset.js', 'studio-images.js', 'studio-session.js', 'studio-comparison.js', 'studio-sites.js', 'studio-sites.css', 'studio-developer.js', 'studio-developer-checks.js', 'studio-developer.css', 'studio-playground-runtime.js', 'studio.css'];
 
 const SHELL_HEAD = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -270,8 +271,8 @@ export default class ContentStudio {
     this.eds = new StudioEds(project, this.changes);
     this.reset = new StudioReset(project, this.changes);
     this.agent = new StudioAgentBridge(project.directory);
-    // Blocks the agent is building from a sketch, awaiting the author's accept or discard.
-    this.drafts = new Set();
+    // Blocks the agent built from a sketch, with every version awaiting the author's decision.
+    this.drafts = new StudioDrafts(project, this.blocks);
     this.developer = new StudioDeveloper(project, this.pages);
     this.workbench = new StudioBlockWorkbench(project, { blocks: this.blocks, pages: this.pages });
     this.variants = new StudioBlockVariants(project, this.workbench, this.agent);
@@ -345,41 +346,66 @@ export default class ContentStudio {
       draft: name,
       approve: { kinds: ['edit', 'read', 'search', 'think'], directory: folder },
     });
-    this.drafts.add(name);
+    await this.drafts.start(name);
     return snapshot;
   }
 
-  async decideDraft(name, decision) {
-    if (!this.drafts.has(name)) {
-      fail(404, 'This drawn block is no longer waiting for review.');
-    }
+  async decideDraft(name, decision, body) {
+    await this.drafts.load();
+    this.drafts.family(name);
     if (!['accept', 'discard'].includes(decision)) {
       fail(400, 'Accept or discard the drawn block.');
     }
     if (this.agent.snapshot().draft === name) {
       fail(409, 'The agent is still building this block. Wait for it to finish or stop it first.');
     }
-    if (decision === 'accept') {
-      if (!(await this.blocks.projectBlocks()).includes(name)) {
-        fail(409, `The agent did not create blocks/${name}/${name}.js. Discard the draft or ask the agent to finish it.`);
-      }
-      this.drafts.delete(name);
-      return { name, accepted: true };
+    if (body?.version !== undefined && typeof body.version !== 'string') {
+      fail(400, 'Choose a version of this block to accept.');
     }
-    if ((await this.blocks.projectBlocks()).includes(name)) {
-      await this.blocks.remove(name);
-    } else {
-      // An unfinished draft folder without a block script is not listed as a project block.
-      try {
-        await rm(await this.blocks.safePath(`blocks/${name}`), { recursive: true, force: true });
-      } catch (error) {
-        if (error.code !== 'ENOENT') {
-          throw error;
-        }
-      }
+    return decision === 'accept'
+      ? this.drafts.accept(name, body?.version)
+      : this.drafts.discard(name);
+  }
+
+  /**
+   * Starts a new version of a drawn block: a renamed copy of the chosen version that the
+   * agent modifies, so every earlier version stays available to compare and accept.
+   */
+  async modifyDraft(name, body) {
+    await this.drafts.load();
+    this.drafts.family(name);
+    const notes = typeof body?.notes === 'string' ? body.notes.trim() : '';
+    if (!notes || notes.length > 2000) {
+      fail(400, 'Describe the change in up to 2,000 characters.');
     }
-    this.drafts.delete(name);
-    return { name, discarded: true };
+    if (body?.from !== undefined && typeof body.from !== 'string') {
+      fail(400, 'Choose a version of this block to modify.');
+    }
+    if (this.agent.snapshot().state !== 'ready') {
+      fail(409, 'The agent is busy or not connected. Wait for it to finish, then try again.');
+    }
+    const from = body?.from || this.drafts.family(name).at(-1);
+    const version = await this.drafts.branch(name, from);
+    const folder = `blocks/${version}`;
+    const context = 'Work in this Edge Delivery Services project. Keep changes local; do not commit, push or publish.'
+      + ` The author is reviewing a drawn block and wants a new version of it. ${folder}/ is an exact copy of`
+      + ` blocks/${from}/, renamed to "${version}". Apply the requested change only to ${folder}/${version}.js,`
+      + ` ${folder}/${version}.css and ${folder}/${SAMPLE_FILE}. Keep the block name "${version}": every CSS rule`
+      + ` scoped to .${version}, and the sample containing exactly one authored <div class="${version}"> in EDS`
+      + ' block markup. Keep everything the author did not ask to change. Do not edit any other file, page or'
+      + ' block, and do not run shell commands. Finish with a short summary of what changed.';
+    try {
+      return {
+        ...this.agent.send(`Modify the "${name}" block: ${notes}`, context, {
+          draft: name,
+          approve: { kinds: ['edit', 'read', 'search', 'think'], directory: folder },
+        }),
+        version,
+      };
+    } catch (error) {
+      await this.drafts.drop(name, version);
+      throw error;
+    }
   }
 
   authorize(req) {
@@ -726,7 +752,9 @@ export default class ContentStudio {
       res.json(this.agent.snapshot(after));
     });
     router.post('/agent/connect', mutation, json, asyncHandler(async (req, res) => {
-      res.json(await this.agent.connect(req.body?.agent));
+      res.json(await this.agent.connect(req.body?.agent, {
+        sessionId: req.body?.sessionId || undefined,
+      }));
     }));
     router.post('/agent/draw', mutation, express.json({ limit: '4mb' }), asyncHandler(async (req, res) => {
       res.json(await this.draw(req.body || {}));
@@ -734,8 +762,17 @@ export default class ContentStudio {
     router.post('/agent/variant', mutation, json, asyncHandler(async (req, res) => {
       res.json(await this.variants.generate(req.body || {}));
     }));
+    router.get('/agent/drafts', asyncHandler(async (req, res) => {
+      res.json({ drafts: await this.drafts.list() });
+    }));
+    router.get('/agent/draft/:name', asyncHandler(async (req, res) => {
+      res.json(await this.drafts.describe(req.params.name));
+    }));
+    router.post('/agent/draft/:name/modify', mutation, json, asyncHandler(async (req, res) => {
+      res.json(await this.modifyDraft(req.params.name, req.body));
+    }));
     router.post('/agent/draft/:name/:decision', mutation, json, asyncHandler(async (req, res) => {
-      res.json(await this.decideDraft(req.params.name, req.params.decision));
+      res.json(await this.decideDraft(req.params.name, req.params.decision, req.body));
     }));
     router.post('/agent/message', mutation, json, asyncHandler(async (req, res) => {
       let context = 'Work in this Edge Delivery Services project. Keep changes local; do not commit, push or publish.';
@@ -786,7 +823,9 @@ export default class ContentStudio {
     router.get('/blocks', asyncHandler(async (req, res) => {
       const result = await this.blocks.list(req.query.source, { refresh: req.query.refresh === 'true' });
       // Drawn blocks join the catalog only after the author accepts them.
-      res.json({ ...result, blocks: result.blocks.filter(({ name }) => !this.drafts.has(name)) });
+      await this.drafts.load();
+      const blocks = result.blocks.filter(({ name }) => !this.drafts.hidden(name));
+      res.json({ ...result, blocks });
     }));
     router.post('/blocks', mutation, json, asyncHandler(async (req, res) => {
       res.status(201).json(await this.blocks.create(String(req.body?.name || '')));

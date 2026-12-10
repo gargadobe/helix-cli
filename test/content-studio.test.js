@@ -689,4 +689,55 @@ a.button:any-link { border-radius: 2.4em; background-color: var(--link-color); }
     await assert.rejects(fs.stat(path.join(root, 'blocks/teaser')), { code: 'ENOENT' });
     assert.ok(await fs.stat(path.join(root, 'blocks/promo/promo.js')));
   });
+
+  it('modifies a drawn block in a new version and keeps only the accepted one', async () => {
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]).toString('base64');
+    let building = null;
+    let state = 'ready';
+    const send = sinon.stub(StudioAgentBridge.prototype, 'send').callsFake((text, context, options) => {
+      building = options.draft;
+      return { state: 'working', events: [], permissions: [] };
+    });
+    sinon.stub(StudioAgentBridge.prototype, 'snapshot').callsFake(() => ({ draft: building, state }));
+    await start();
+    await session();
+    assert.equal((await mutate('/agent/draw', 'POST', { name: 'promo', image: png })).status, 200);
+    building = null;
+    await fs.mkdir(path.join(root, 'blocks/promo/_studio'), { recursive: true });
+    await fs.writeFile(path.join(root, 'blocks/promo/promo.js'), 'export default function decorate() {}\n');
+    await fs.writeFile(path.join(root, 'blocks/promo/promo.css'), '.promo { display: grid; }\n');
+    await fs.writeFile(path.join(root, 'blocks/promo/_studio/sample.html'), '<div class="promo"><div><div><h2>Launch</h2></div></div></div>');
+
+    assert.equal((await mutate('/agent/draft/promo/modify', 'POST', { notes: '' })).status, 400);
+    assert.equal((await mutate('/agent/draft/other/modify', 'POST', { notes: 'Bigger' })).status, 404);
+    state = 'working';
+    assert.equal((await mutate('/agent/draft/promo/modify', 'POST', { notes: 'Bigger title' })).status, 409);
+    state = 'ready';
+    const modified = await mutate('/agent/draft/promo/modify', 'POST', { notes: 'Bigger title', from: 'promo' });
+    assert.equal(modified.status, 200);
+    assert.equal(modified.body.version, 'promo-v2');
+    const [text, context, options] = send.lastCall.args;
+    assert.equal(text, 'Modify the "promo" block: Bigger title');
+    assert.match(context, /blocks\/promo-v2\/ is an exact copy of blocks\/promo\//);
+    assert.deepEqual(options, {
+      draft: 'promo', approve: { kinds: ['edit', 'read', 'search', 'think'], directory: 'blocks/promo-v2' },
+    });
+    assert.equal((await mutate('/agent/draft/promo/accept', 'POST', { version: 'promo-v2' })).status, 409);
+    building = null;
+    await fs.writeFile(path.join(root, 'blocks/promo-v2/promo-v2.css'), '.promo-v2 { display: flex; }\n');
+
+    const described = await (await fetch(`${base}/agent/draft/promo`)).json();
+    const pending = await (await fetch(`${base}/agent/drafts`)).json();
+    assert.deepEqual(pending.drafts.map(({ name }) => name), ['promo']);
+    assert.deepEqual(described.versions.map(({ name, label }) => [name, label]), [['promo', 'Original'], ['promo-v2', 'Version 2']]);
+    const hidden = await (await fetch(`${base}/blocks?source=project`)).json();
+    assert.deepEqual(hidden.blocks.map(({ name }) => name), []);
+
+    assert.equal((await mutate('/agent/draft/promo/accept', 'POST', { version: 'other' })).status, 400);
+    assert.equal((await mutate('/agent/draft/promo/accept', 'POST', { version: 'promo-v2' })).status, 200);
+    assert.equal(await fs.readFile(path.join(root, 'blocks/promo/promo.css'), 'utf8'), '.promo { display: flex; }\n');
+    await assert.rejects(fs.stat(path.join(root, 'blocks/promo-v2')), { code: 'ENOENT' });
+    const listed = await (await fetch(`${base}/blocks?source=project`)).json();
+    assert.deepEqual(listed.blocks.map(({ name }) => name), ['promo']);
+  });
 });

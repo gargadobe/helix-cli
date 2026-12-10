@@ -17,6 +17,7 @@ import { ACP_COMMANDS, RESUME_COMMANDS } from './StudioAgents.js';
 const FILE_KINDS = ['edit', 'delete', 'move'];
 const TOOL_STATUSES = ['pending', 'in_progress', 'completed', 'failed', 'cancelled'];
 const PLAN_STATUSES = ['pending', 'in_progress', 'completed'];
+const SESSION_ID = /^[\w.:-]{1,200}$/;
 
 function fail(status, message) {
   throw Object.assign(new Error(message), { status });
@@ -169,6 +170,7 @@ export default class StudioAgentBridge {
     return {
       state: this.state,
       agent: this.agent || null,
+      sessionId: this.sessionId || null,
       turn: this.turn,
       sequence: this.sequence,
       activity: this.state === 'working' ? this.activity : null,
@@ -229,6 +231,9 @@ export default class StudioAgentBridge {
       if (update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') {
         this.event('assistant', update.content.text);
         this.activity = 'writing';
+      } else if (update?.sessionUpdate === 'user_message_chunk' && update.content?.type === 'text'
+        && this.state === 'loading') {
+        this.replayUser(update);
       } else if (update?.sessionUpdate === 'agent_thought_chunk') {
         // Reasoning stays private; Studio only shows that the agent is thinking.
         this.activity = 'thinking';
@@ -260,12 +265,35 @@ export default class StudioAgentBridge {
     }
   }
 
-  async connect(agent) {
+  /**
+   * Shows a user message replayed while loading a previous session. Chunks of one message
+   * share a messageId; without IDs, consecutive chunks belong to the same message.
+   */
+  replayUser(update) {
+    const last = this.events.at(-1);
+    const messageId = clip(update.messageId, 200) || null;
+    if (last?.type === 'user' && last.replayed && last.messageId === messageId) {
+      last.text = `${last.text}${update.content.text}`.slice(0, 32000);
+      this.sequence += 1;
+      last.sequence = this.sequence;
+    } else {
+      this.event('user', update.content.text, { replayed: true, messageId });
+    }
+  }
+
+  /**
+   * Starts the agent and opens a conversation: a new one, or with `sessionId` a previous one
+   * (session/load replays its history; session/resume continues it without history).
+   */
+  async connect(agent, { sessionId } = {}) {
     if (this.child) {
       fail(409, 'Disconnect the current agent before starting another conversation.');
     }
     if (!Object.hasOwn(ACP_COMMANDS, agent)) {
       fail(400, 'This agent has no native ACP adapter. Choose Copilot, Gemini CLI, or OpenCode.');
+    }
+    if (sessionId !== undefined && (typeof sessionId !== 'string' || !SESSION_ID.test(sessionId))) {
+      fail(400, 'Enter a session ID of letters, numbers, dots, dashes, underscores or colons.');
     }
     const [command, ...args] = ACP_COMMANDS[agent];
     this.agent = agent;
@@ -339,21 +367,49 @@ export default class StudioAgentBridge {
       if (initialized.protocolVersion !== 1) {
         throw new Error('This agent uses an unsupported ACP protocol version.');
       }
-      const session = await this.rpc('session/new', { cwd: this.directory, mcpServers: [] });
-      this.sessionId = session.sessionId;
-      if (!this.sessionId) {
-        throw new Error('The agent did not create a conversation.');
+      if (sessionId) {
+        await this.resume(sessionId);
+      } else {
+        const session = await this.rpc('session/new', { cwd: this.directory, mcpServers: [] });
+        this.sessionId = session.sessionId;
+        if (!this.sessionId) {
+          throw new Error('The agent did not create a conversation.');
+        }
       }
       this.state = 'ready';
-      this.event('status', 'Connected. Messages use your local CLI account and project permissions.');
+      this.activity = null;
+      this.event('status', sessionId
+        ? `Resumed session ${sessionId}. New messages continue that conversation.`
+        : 'Connected. Messages use your local CLI account and project permissions.');
       this.touch();
     } catch (error) {
       if (this.child === child) {
         this.close();
       }
-      fail(502, `${error.message} Check the CLI's sign-in in your terminal, then reconnect.`);
+      if (error.status) {
+        throw error;
+      }
+      fail(502, sessionId
+        ? `Could not resume session ${sessionId}: ${error.message} Check the session ID, or start fresh.`
+        : `${error.message} Check the CLI's sign-in in your terminal, then reconnect.`);
     }
     return this.snapshot();
+  }
+
+  async resume(sessionId) {
+    const params = { sessionId, cwd: this.directory, mcpServers: [] };
+    if (this.capabilities.loadSession) {
+      this.sessionId = sessionId;
+      this.state = 'loading';
+      await this.rpc('session/load', params, 5 * 60 * 1000);
+      // Replayed history is complete; replayed tool calls are not part of a live turn.
+      this.turnTools.clear();
+    } else if (this.capabilities.sessionCapabilities?.resume) {
+      await this.rpc('session/resume', params);
+      this.sessionId = sessionId;
+    } else {
+      fail(409, 'This agent cannot resume sessions in Studio. Start fresh instead.');
+    }
   }
 
   touch() {
