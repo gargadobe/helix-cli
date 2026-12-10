@@ -20,7 +20,7 @@ import { initLayout } from './studio-layout.js';
 import { initAgentWorkspace } from './studio-agents.js';
 import { createDialog } from './studio-dialog.js';
 import { initChanges } from './studio-changes.js';
-import { initSites } from './studio-sites.js';
+import { initSites, initProjectConnections } from './studio-sites.js';
 import { initDeveloper } from './studio-developer.js';
 import { initEds } from './studio-eds.js';
 import { initReset } from './studio-reset.js';
@@ -860,6 +860,7 @@ const studio = {
   get revision() { return revision; },
   get dirty() { return dirty; },
   get selected() { return selected; },
+  get html() { return editable ? cleanHtml() : null; },
 };
 
 async function startStudio() {
@@ -884,11 +885,13 @@ async function startStudio() {
   clear({ welcome: false });
   const session = await request(`${route}/session`);
   ({ token } = session);
+  studio.project = session.project;
   initSites(studio);
   if ($('#project-name') && session.project?.name) {
     $('#project-name').textContent = session.project.name;
     $('#project-name').title = session.project.name;
   }
+  await initProjectConnections(studio, session.project);
   let reopen = false;
   try {
     reopen = window.localStorage.getItem(AGENT_KEY) === 'true';

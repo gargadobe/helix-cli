@@ -11,7 +11,7 @@
  */
 // eslint-disable-next-line import/no-unresolved
 import { assert } from '@esm-bundle/chai';
-import { initSites } from '../src/studio-sites.js';
+import { initSites, initProjectConnections, renderProjectLinks } from '../src/studio-sites.js';
 
 describe('Studio local sites dashboard', () => {
   let trigger;
@@ -108,6 +108,82 @@ describe('Studio local sites dashboard', () => {
     assert.deepEqual(mutations, [['/studio/sites/open', 'POST', { id: 'second' }]]);
     assert.isTrue(dashboard.open);
     assert.include($('#sites-status').textContent, 'draft is preserved');
+  });
+
+  it('renders icon-only external connections on cards without opening or switching the site', async () => {
+    Object.assign(state.sites[0], {
+      githubUrl: 'https://github.com/octo/site',
+      daUrl: 'https://da.live/#/content-org/content-site',
+    });
+    await open();
+    const links = $('.site-entry .project-links');
+    assert.equal(links.textContent, '');
+    assert.equal(links.querySelectorAll('svg').length, 2);
+    assert.equal(links.querySelector('[aria-label="Open GitHub repository"]').href, 'https://github.com/octo/site');
+    const da = links.querySelector('[aria-label="Open DA content"]');
+    assert.equal(da.href, 'https://da.live/#/content-org/content-site');
+    assert.equal(da.target, '_blank');
+    assert.include(da.rel, 'noopener');
+    da.addEventListener('click', (event) => event.preventDefault());
+    da.click();
+    assert.equal(mutations.length, 0);
+    assert.equal(navigations.length, 0);
+    assert.equal($('.site-entry:nth-child(2) .project-link').getAttribute('aria-disabled'), 'true');
+    // eslint-disable-next-line no-script-url
+    renderProjectLinks(links, { githubUrl: 'javascript:alert(1)', daUrl: 'https://da.live.evil.example/#/org/site' });
+    assert.equal(links.querySelectorAll('a').length, 0);
+  });
+
+  it('prompts for missing DA on project startup, retries invalid input and renders saved header links', async () => {
+    const links = document.createElement('nav');
+    links.id = 'project-links';
+    document.body.append(links);
+    const inputs = ['invalid', 'https://da.live/#/org/site'];
+    const prompts = [];
+    studio.prompt = async (options) => {
+      prompts.push(options);
+      return inputs.shift();
+    };
+    studio.mutate = async (...args) => {
+      mutations.push(args);
+      if (mutations.length === 1) {
+        throw Error('Enter a DA destination as organization/site.');
+      }
+      return { githubUrl: 'https://github.com/octo/site', daUrl: 'https://da.live/#/org/site' };
+    };
+    try {
+      const project = { githubUrl: 'https://github.com/octo/site', daUrl: null };
+      await initProjectConnections(studio, project);
+      assert.equal(prompts.length, 2);
+      assert.include(prompts[1].description, 'organization/site');
+      assert.deepEqual(mutations[1], ['/studio/project/da', 'POST', { destination: 'https://da.live/#/org/site' }]);
+      assert.equal(links.textContent, '');
+      assert.equal(links.querySelector('[aria-label="Open DA content"]').href, project.daUrl);
+      await initProjectConnections(studio, project);
+      assert.equal(prompts.length, 2);
+    } finally {
+      links.remove();
+    }
+  });
+
+  it('lets a cancelled DA setup be reopened from its header icon', async () => {
+    const links = document.createElement('nav');
+    links.id = 'project-links';
+    document.body.append(links);
+    let prompts = 0;
+    studio.prompt = async () => {
+      prompts += 1;
+      return null;
+    };
+    try {
+      await initProjectConnections(studio, {});
+      links.querySelector('[aria-label="Configure DA content"]').click();
+      await waitFor(() => prompts === 2);
+      assert.equal(mutations.length, 0);
+      assert.equal(links.textContent, '');
+    } finally {
+      links.remove();
+    }
   });
 
   it('submits create or existing-folder choices and keeps startup failures visible', async () => {

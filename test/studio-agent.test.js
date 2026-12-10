@@ -72,6 +72,48 @@ describe('Studio native agent conversation', () => {
     assert.deepEqual(children[0].requests[1].params, { cwd: '/test/project', mcpServers: [] });
   });
 
+  it('exposes project-scoped MCP tools to new and resumed native sessions', async () => {
+    const mcpServers = [{
+      name: 'aem-studio', command: 'node', args: ['studio-mcp.js'], env: [],
+    }];
+    await bridge.connect('copilot', { mcpServers });
+    assert.deepEqual(children[0].requests[1].params.mcpServers, mcpServers);
+    assert.equal(spawnAgent.firstCall.args[2].env.SKILL_CHAR_BUDGET, process.env.SKILL_CHAR_BUDGET || '64000');
+    bridge.close();
+    capabilities = { loadSession: true };
+    const connecting = bridge.connect('copilot', { sessionId: 'old-session', mcpServers });
+    await tick();
+    await tick();
+    const load = children[1].requests.find((request) => request.method === 'session/load');
+    assert.deepEqual(load.params.mcpServers, mcpServers);
+    children[1].reply(load.id, {});
+    await connecting;
+  });
+
+  it('routes one Studio action to its originating browser and returns its real result', async () => {
+    await bridge.connect('copilot');
+    bridge.send('Save this page');
+    const result = bridge.requestAction('save_page', {}, {
+      clientId: 'browser-one', page: '/about', editorRevision: 'revision',
+    });
+    const [action] = bridge.snapshot().actions;
+    assert.equal(action.page, '/about');
+    assert.equal(action.revision, 'revision');
+    assert.throws(() => bridge.completeAction(action.id, 'wrong-browser', {}), { status: 404 });
+    assert.throws(() => bridge.requestAction('undo', {}, {}), { status: 409 });
+    bridge.completeAction(action.id, 'browser-one', { saved: true });
+    assert.deepEqual(await result, { saved: true });
+    assert.deepEqual(bridge.snapshot().actions, []);
+    const cancelled = bridge.requestAction('publish_page', {}, { clientId: 'browser-one' });
+    bridge.completeAction(bridge.snapshot().actions[0].id, 'browser-one', null, 'Author cancelled.');
+    await assert.rejects(cancelled, /Author cancelled/);
+    const stopped = bridge.requestAction('publish_page', {}, { clientId: 'browser-one' });
+    const rejection = assert.rejects(stopped, /author stopped/);
+    bridge.cancel();
+    await rejection;
+    assert.deepEqual(bridge.snapshot().actions, []);
+  });
+
   it('resumes a previous session by ID, replaying its history when the agent can load it', async () => {
     capabilities = { loadSession: true };
     const connecting = bridge.connect('opencode', { sessionId: 'ses_old-1' });

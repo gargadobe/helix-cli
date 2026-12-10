@@ -402,6 +402,75 @@ describe('Local content Studio', () => {
     assert.equal((await fetch(`${base}/unlisted.js`)).status, 404);
   });
 
+  it('saves DA project metadata through the protected API and exposes it in the session', async () => {
+    await start();
+    await session();
+    assert.equal((await mutate('/project/da', 'POST', { destination: 'https://example.com/org/site' })).status, 400);
+    const configured = await mutate('/project/da', 'POST', { destination: 'https://da.live/#/content-org/content-site' });
+    assert.equal(configured.status, 200);
+    assert.equal(configured.body.daUrl, 'https://da.live/#/content-org/content-site');
+    const context = await (await fetch(`${base}/session`)).json();
+    assert.equal(context.project.daUrl, configured.body.daUrl);
+    assert.equal((await read()).response.status, 200);
+  });
+
+  it('exposes validated current editor context and native Studio MCP configuration without leaking tokens', async () => {
+    const connect = sinon.stub(StudioAgentBridge.prototype, 'connect').resolves({
+      state: 'ready', events: [], permissions: [],
+    });
+    const send = sinon.stub(StudioAgentBridge.prototype, 'send').returns({
+      state: 'working', events: [], permissions: [],
+    });
+    await start();
+    await session();
+    await mutate('/agent/connect', 'POST', { agent: 'copilot' });
+    const [mcp] = connect.firstCall.args[1].mcpServers;
+    assert.equal(mcp.name, 'aem-studio');
+    assert.match(mcp.args[0], /StudioAgentMcp\.js$/);
+    assert.equal(mcp.env[0].value, `${base}/agent/tools`);
+    assert.equal(mcp.env[1].value, token);
+    const context = await mutate('/agent/context', 'POST', {
+      clientId: 'browser-one',
+      page: '/',
+      revision: 'editor-revision',
+      dirty: true,
+      html: '<div><h1>Unsaved heading</h1></div>',
+    });
+    assert.equal(context.status, 200);
+    assert.equal(context.body.page, '/');
+    assert.equal(context.body.html, '<div><h1>Unsaved heading</h1></div>');
+    assert.equal(context.body.dirty, true);
+    assert.equal(JSON.stringify(context.body).includes(token), false);
+    const tool = await mutate('/agent/tools', 'POST', { name: 'get_context', arguments: {} });
+    assert.equal(tool.body.editorRevision, 'editor-revision');
+    assert.equal((await mutate('/agent/tools', 'POST', { name: 'execute_shell', arguments: {} })).status, 400);
+    assert.equal((await mutate('/agent/context', 'POST', { page: '/../escape' })).status, 400);
+    await mutate('/agent/message', 'POST', {
+      text: 'Improve this page', page: '/', clientId: 'browser-one',
+    });
+    assert.match(send.firstCall.args[1], /Current editor context/);
+    assert.match(send.firstCall.args[1], /"page":"\/"/);
+    assert.match(send.firstCall.args[1], /<h1>Hello<\/h1>/);
+    assert.doesNotMatch(send.firstCall.args[1], new RegExp(token));
+    const bridge = send.firstCall.thisValue;
+    bridge.state = 'working';
+    const otherTab = await mutate('/agent/context', 'POST', { clientId: 'browser-two', page: '/' });
+    assert.equal(otherTab.body.clientId, 'browser-one');
+    const saving = mutate('/agent/tools', 'POST', { name: 'save_page', arguments: {} });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+    const [action] = bridge.snapshot().actions;
+    assert.equal(action.clientId, 'browser-one');
+    assert.equal((await mutate(`/agent/actions/${action.id}`, 'POST', {
+      clientId: 'browser-two', result: { saved: true },
+    })).status, 404);
+    assert.equal((await mutate(`/agent/actions/${action.id}`, 'POST', {
+      clientId: 'browser-one', result: { saved: true },
+    })).status, 200);
+    assert.deepEqual((await saving).body, { saved: true });
+  });
+
   it('reads and saves only local authored content, preserving a real revision', async () => {
     await start();
     await session();

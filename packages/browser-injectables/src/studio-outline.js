@@ -369,7 +369,9 @@ export function initOutline(studio) {
             const entry = item(child, 'block', excerpt(child, 30));
             entry.append(structureActions(child));
             children.append(entry);
-          } else {
+          } else if (child.textContent.trim() || child.matches('img, picture, video, audio, iframe, hr, svg, canvas')
+              || child.querySelector('img, picture, video, audio, iframe, hr, svg, canvas')
+              || child === studio.selected) {
             text.push(child);
           }
         }

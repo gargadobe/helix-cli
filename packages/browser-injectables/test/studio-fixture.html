@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Studio test fixture</title></head>
-<body>
+<body><div id="studio-workspace">
   <form id="page-form"><input id="page-path"><button>Open</button></form>
   <button id="save" disabled>Save locally</button><button id="reload" data-tip="Reload from disk">Reload latest</button>
   <button id="undo" disabled>Undo</button><button id="redo" disabled>Redo</button><span id="state"></span>
@@ -33,6 +33,7 @@
   </section>
   <section role="tabpanel" id="panel-ai" hidden>
     <h2 id="ai-heading" tabindex="-1">AI assistant</h2><span id="agent-connection"></span>
+    <span id="agent-current-page"></span>
     <button id="agent-terminal" hidden>Continue in your terminal</button><button id="agent-disconnect" hidden>Disconnect agent</button><button id="ai-close">Close</button>
     <div id="agent-workspace"><span id="agent-status"></span><button id="agent-refresh">Refresh agents</button><ul id="agent-list"></ul></div>
     <div id="agent-conversation" hidden>
@@ -54,6 +55,7 @@
   <button id="refresh-preview">Refresh preview</button>
   <a id="open-preview" class="icon-button" target="_blank" rel="noopener" aria-label="Open live page" hidden></a>
   <div class="preview-context"></div><iframe id="preview"></iframe>
+  </div>
   <script type="module">
     window.model = {
       html: '<!doctype html><html><head><title>Keep title</title><meta name="description" content="Keep metadata"></head><body><main><div><table><tr><th>Hero</th></tr><tr><td><p>Original</p></td></tr></table></div></main></body></html>',
@@ -86,6 +88,7 @@
           available: true,
           previewOrigin: 'https://main--site--org.aem.page',
           liveOrigin: 'https://main--site--org.aem.live',
+          ...window.deliveryState,
         };
       } else if (request.pathname.includes('/eds/')) {
         window.edsCalls ||= [];
@@ -103,8 +106,17 @@
         ok = !window.agentFailure;
         body = ok ? { agents: window.agents } : { message: 'Discovery failed' };
       } else if (request.pathname.includes('/agent/')) {
-        const proposed = JSON.parse(options.body);
-        if (request.pathname.endsWith('/connect')) {
+        if (request.pathname.endsWith('/drafts')) {
+          return { ok: true, async json() { return { drafts: [] }; } };
+        }
+        const proposed = options?.body ? JSON.parse(options.body) : {};
+        if (request.pathname.endsWith('/context')) {
+          window.editorContext = proposed;
+        } else if (request.pathname.includes('/actions/')) {
+          window.agentActionResults ||= [];
+          window.agentActionResults.push(proposed);
+          window.agentState.actions = [];
+        } else if (request.pathname.endsWith('/connect')) {
           window.agentState.state = 'ready';
           window.agentState.agent = proposed.agent;
           window.agentState.images = window.agentImages !== false;
@@ -124,6 +136,11 @@
           window.agentState.draft = proposed.name;
           window.agentState.events.push({ sequence: 1, type: 'user', text: `Build the "${proposed.name}" block from my sketch.`, image: proposed.image });
         } else if (request.pathname.includes('/draft/')) {
+          if (!options?.method) {
+            return { ok: true, async json() { return {
+              versions: [{ name: request.pathname.split('/').at(-1), label: 'Version 1', ready: true }],
+            }; } };
+          }
           window.draftDecision = request.pathname;
           if (window.draftFailure) {
             ok = false;
@@ -153,6 +170,10 @@
         if (window.libraryGate) await window.libraryGate;
         body = window.library || { blocks: [] };
       } else if (request.pathname.endsWith('/blocks')) {
+        if (options?.method === 'POST') {
+          const { name } = JSON.parse(options.body);
+          window.blocks.push({ name, title: name, inProject: true, inCollection: false, system: false, usage: [] });
+        }
         window.blockRequests.push(request.searchParams.get('source'));
         body = { blocks: request.searchParams.get('source') === 'blocks-ui' ? window.blocksUI : window.blocks, collectionError: null };
       } else if (request.pathname.endsWith('/install')) {
@@ -162,9 +183,24 @@
         window.blocks.push(body);
       } else if (request.pathname.endsWith('/sample')) {
         window.sampleSource = JSON.parse(options.body).source;
+        const name = request.pathname.split('/').at(-2);
         body = window.sampleSource === 'blocks-ui'
           ? { html: '<div class="accordion"><div><div>Question</div><div>Answer</div></div></div>', source: 'blocks-ui' }
-          : { html: '<div class="hero"><div><div><p>Inserted hero</p></div></div></div>' };
+          : { html: `<div class="${name}"><div><div><p>Inserted ${name}</p></div></div></div>` };
+      } else if (request.pathname.endsWith('/changes')) {
+        body = { content: window.changeState };
+      } else if (request.pathname.endsWith('/changes/diff')) {
+        body = { before: '<main>Previous DA page</main>', after: window.model.html };
+      } else if (request.pathname.endsWith('/changes/content/review')) {
+        window.reviewedContent = JSON.parse(options.body);
+      } else if (request.pathname.endsWith('/changes/content/connect')) {
+        window.connectedContent = JSON.parse(options.body);
+        window.changeState.mode = 'http';
+        body = { message: 'Connected API-only DA publishing.' };
+      } else if (request.pathname.endsWith('/changes/publish/content')) {
+        window.publishedContent = JSON.parse(options.body);
+        window.deliveryState.synced = true;
+        body = { synced: true };
       } else if (request.pathname.endsWith('/pages')) {
         if (options?.method === 'POST') {
           const proposed = JSON.parse(options.body);

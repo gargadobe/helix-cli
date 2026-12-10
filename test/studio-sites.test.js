@@ -19,6 +19,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import sinon from 'sinon';
 import StudioSites from '../src/server/StudioSites.js';
+import GitUtils from '../src/git-utils.js';
 import { contentDirectory } from '../src/content/studio-workspace.js';
 import { createTestRoot } from './utils.js';
 
@@ -97,6 +98,55 @@ describe('Studio local site registry', () => {
     assert.equal((await again.list()).sites[0].id, manager.id);
     assert.deepEqual(await again.open({ id: manager.id }), { url, id: manager.id });
     assert.equal(launch.callCount, 0);
+  });
+
+  it('exposes credential-free GitHub and configured DA links for existing site cards', async () => {
+    const remote = sinon.stub(GitUtils, 'getOrigin');
+    try {
+      remote.resolves('git@github.com:octo/my-site.git');
+      await fs.writeFile(path.join(manager.project.directory, 'content/.da-config.json'), JSON.stringify({
+        owner: 'content-org', repo: 'content-site',
+      }));
+      const { sites } = await manager.list();
+      assert.equal(sites[0].githubUrl, 'https://github.com/octo/my-site');
+      assert.equal(sites[0].daUrl, 'https://da.live/#/content-org/content-site');
+      remote.resolves('https://user:secret@github.com/octo/my-site.git?token=secret');
+      assert.equal((await manager.links(manager.project.directory)).githubUrl, 'https://github.com/octo/my-site');
+      remote.resolves('https://gitlab.com/octo/my-site.git');
+      assert.equal((await manager.links(manager.project.directory)).githubUrl, null);
+      await fs.writeFile(path.join(manager.project.directory, 'content/.aem-studio-da.json'), JSON.stringify({
+        org: 'other-org', site: 'other-site', synced: {},
+      }));
+      assert.equal((await manager.links(manager.project.directory)).daUrl, 'https://da.live/#/other-org/other-site');
+    } finally {
+      remote.restore();
+    }
+  });
+
+  it('saves a DA URL in private project metadata without connecting publishing or changing content', async () => {
+    const result = await manager.configureDa({ destination: 'https://da.live/#/content-org/content-site/folder/page' });
+    assert.equal(result.daUrl, 'https://da.live/#/content-org/content-site');
+    const content = contentDirectory(manager.project.directory);
+    assert.equal(await fs.readFile(path.join(content, 'index.html'), 'utf8'), 'Keep authored content');
+    await assert.rejects(fs.stat(path.join(content, '.aem-studio-da.json')), { code: 'ENOENT' });
+    assert.equal((await manager.list()).sites[0].daUrl, result.daUrl);
+    await assert.rejects(manager.configureDa({ destination: 'another/site' }), { status: 409 });
+  });
+
+  it('accepts DA organization/site and content URLs, but rejects unrelated or unsafe destinations', async () => {
+    for (const destination of ['https://example.com/org/site', 'https://user:secret@da.live/#/org/site', 'org', 'org/site/extra', 'https://da.live/#/org']) {
+      // eslint-disable-next-line no-await-in-loop
+      await assert.rejects(manager.configureDa({ destination }), { status: 400 });
+    }
+    assert.equal((await manager.links(manager.project.directory)).daUrl, null);
+    assert.equal((await manager.configureDa({ destination: 'My-Org/My-Site' })).daUrl, 'https://da.live/#/my-org/my-site');
+    const directory = await project('url-site');
+    const other = new StudioSites({ directory }, manager.server, { directory: manager.directory });
+    try {
+      assert.equal((await other.configureDa({ destination: 'https://content.da.live/org/site/page.html' })).daUrl, 'https://da.live/#/org/site');
+    } finally {
+      other.close();
+    }
   });
 
   it('opens an existing project without replacing content and verifies its live identity', async () => {

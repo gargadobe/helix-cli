@@ -22,6 +22,7 @@ import {
 import { writeStarterContent } from '../create.cmd.js';
 import GitUtils from '../git-utils.js';
 import { validateRepository } from './StudioGitHub.js';
+import { readContentConfig } from '../content/content-shared.js';
 
 const ROUTE = '/.aem/cli/studio';
 const WORKER = fileURLToPath(new URL('./StudioSiteWorker.js', import.meta.url));
@@ -242,6 +243,7 @@ export default class StudioSites {
       }
       return {
         ...record,
+        ...await this.links(record.directory),
         current: record.id === this.id,
         available,
         running: available && await this.online(record),
@@ -252,6 +254,68 @@ export default class StudioSites {
       registry: this.directory,
       defaultDirectory: path.join(this.directory, 'projects'),
     };
+  }
+
+  // eslint-disable-next-line class-methods-use-this
+  async links(directory) {
+    const remote = await GitUtils.getOrigin(directory);
+    const match = remote.match(/^(?:https?:\/\/(?:[^/@]+@)?github\.com\/|ssh:\/\/(?:git@)?github\.com\/|git@github\.com:)([a-z0-9-]+)\/([a-z0-9_.-]+?)(?:\.git)?\/?(?:[?#].*)?$/i);
+    const githubUrl = match ? `https://github.com/${match[1]}/${match[2]}` : null;
+    const content = contentDirectory(directory);
+    let config;
+    try {
+      config = JSON.parse(await fs.readFile(path.join(content, '.aem-studio-da.json'), 'utf8'));
+    } catch {
+      config = await readContentConfig(content).catch(() => null);
+    }
+    if (!config) {
+      const metadata = await fs.readFile(path.join(workspaceDirectory(directory), 'project.json'), 'utf8').catch(() => null);
+      config = metadata ? JSON.parse(metadata).da : null;
+    }
+    const daUrl = /^[a-z0-9][a-z0-9-]*$/.test(config?.org || '')
+      && /^[a-z0-9][a-z0-9-]*$/.test(config?.site || '')
+      ? `https://da.live/#/${config.org}/${config.site}` : null;
+    return { githubUrl, daUrl };
+  }
+
+  async configureDa(body) {
+    if (this.launcher) {
+      fail(400, 'Open a project before configuring DA.');
+    }
+    if ((await this.links(this.project.directory)).daUrl) {
+      fail(409, 'This project already has a DA connection.');
+    }
+    let destination = typeof body?.destination === 'string' ? body.destination.trim() : '';
+    if (destination.includes('://')) {
+      let url;
+      try {
+        url = new URL(destination);
+      } catch {
+        fail(400, 'Enter a DA organization/site or DA URL.');
+      }
+      if (url.protocol !== 'https:' || !['da.live', 'content.da.live', 'admin.da.live'].includes(url.hostname)
+        || url.username || url.password) {
+        fail(400, 'Use a DA URL such as https://da.live/#/organization/site.');
+      }
+      destination = (url.hostname === 'da.live' ? url.hash.replace(/^#/, '') : url.pathname)
+        .split('/').filter(Boolean).slice(0, 2).join('/');
+    }
+    const match = destination.toLowerCase().match(/^\/?([a-z0-9][a-z0-9-]*)\/([a-z0-9][a-z0-9-]*)\/?$/);
+    if (!match) {
+      fail(400, 'Enter a DA destination as organization/site.');
+    }
+    await initializeWorkspace(this.project.directory);
+    const file = path.join(workspaceDirectory(this.project.directory), 'project.json');
+    const metadata = JSON.parse(await fs.readFile(file, 'utf8'));
+    metadata.da = { org: match[1], site: match[2] };
+    const temporary = `${file}.${crypto.randomBytes(8).toString('hex')}.tmp`;
+    try {
+      await fs.writeFile(temporary, `${JSON.stringify(metadata, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+      await fs.rename(temporary, file);
+    } finally {
+      await fs.unlink(temporary).catch(() => {});
+    }
+    return this.links(this.project.directory);
   }
 
   async open(body) {

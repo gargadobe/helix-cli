@@ -12,7 +12,95 @@
 import { icon, iconButton } from './studio-icons.js';
 import { initGitHubSetup } from './studio-github-setup.js';
 
-// eslint-disable-next-line import/prefer-default-export
+export function renderProjectLinks(container, site, configureDa) {
+  container.replaceChildren();
+  for (const [name, label, value, host] of [
+    ['github', 'GitHub repository', site.githubUrl, 'github.com'],
+    ['da', 'DA content', site.daUrl, 'da.live'],
+  ]) {
+    let url;
+    try {
+      const candidate = new URL(value);
+      if (candidate.protocol === 'https:' && candidate.hostname === host
+        && !candidate.username && !candidate.password) {
+        url = candidate.href;
+      }
+    } catch { /* Missing connection. */ }
+    const setup = !url && name === 'da' && configureDa;
+    let element = 'span';
+    let description = `${label} not configured`;
+    if (url) {
+      element = 'a';
+      description = `Open ${label}`;
+    } else if (setup) {
+      element = 'button';
+      description = 'Configure DA content';
+    }
+    const link = document.createElement(element);
+    link.className = 'icon-button project-link';
+    link.setAttribute('aria-label', description);
+    link.dataset.tip = description;
+    link.title = description;
+    if (url) {
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+    } else if (setup) {
+      link.type = 'button';
+      link.addEventListener('click', configureDa);
+    } else {
+      link.setAttribute('role', 'link');
+      link.setAttribute('aria-disabled', 'true');
+      link.tabIndex = 0;
+    }
+    link.append(icon(name));
+    container.append(link);
+  }
+}
+
+export async function initProjectConnections(studio, project) {
+  const container = document.querySelector('#project-links');
+  if (!container || !project) {
+    return;
+  }
+  let prompting = false;
+  const configure = async () => {
+    if (prompting) {
+      return;
+    }
+    prompting = true;
+    try {
+      let description = "Enter this project's DA organization/site or paste its DA URL. This saves the content link; it does not import or publish content.";
+      while (!project.daUrl) {
+        // eslint-disable-next-line no-await-in-loop
+        const destination = await studio.prompt({
+          title: 'Connect project to DA',
+          description,
+          label: 'DA organization/site or URL',
+          placeholder: 'organization/site or https://da.live/#/organization/site',
+          confirmLabel: 'Save connection',
+        });
+        if (!destination) {
+          break;
+        }
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          Object.assign(project, await studio.mutate(`${studio.route}/project/da`, 'POST', { destination }));
+        } catch (error) {
+          description = error.message;
+        }
+      }
+      renderProjectLinks(container, project, configure);
+    } finally {
+      prompting = false;
+    }
+  };
+  renderProjectLinks(container, project, configure);
+  if (!project.daUrl) {
+    await configure();
+  }
+}
+
 export function initSites(studio) {
   const trigger = document.querySelector('#workspace-switcher');
   const launcher = document.querySelector('[data-studio-launcher] > main');
@@ -25,8 +113,8 @@ export function initSites(studio) {
   dashboard.setAttribute('aria-labelledby', 'sites-title');
   dashboard.innerHTML = `
     <header class="sites-heading"><div>${launcher
-    ? '<span class="sites-product">No project open</span><h1 id="sites-title">Local sites</h1><p>Open an existing AEM project or create a new one. Your files stay on this computer.</p>'
-    : '<span class="sites-product">AEM Studio</span><h2 id="sites-title">Your local sites</h2><p>Pick up a project, or start something new. Your files stay on this computer.</p>'}</div></header>
+    ? '<h1 id="sites-title">Local sites</h1><p>Open an existing AEM project or create a new one. Your files stay on this computer.</p>'
+    : '<h2 id="sites-title">Your local sites</h2><p>Pick up a project, or start something new. Your files stay on this computer.</p>'}</div></header>
     <div class="sites-tools"><label class="search"><span class="sr-only">Search local sites</span>
     <input id="sites-search" type="search" placeholder="Search sites or folders" autocomplete="off"></label>
     <button type="button" class="quiet" id="sites-refresh">Refresh</button>
@@ -155,9 +243,12 @@ export function initSites(studio) {
       cover.className = 'site-cover';
       cover.setAttribute('aria-hidden', 'true');
       cover.append(icon('pages'));
-      const kind = document.createElement('span');
-      kind.textContent = 'Local EDS project';
-      cover.append(kind);
+      const links = document.createElement('nav');
+      links.className = 'project-links site-links';
+      links.setAttribute('aria-label', `${site.name} connections`);
+      renderProjectLinks(links, site);
+      cover.removeAttribute('aria-hidden');
+      cover.append(links);
       const text = document.createElement('div');
       text.className = 'site-description';
       const heading = document.createElement('strong');
@@ -214,7 +305,12 @@ export function initSites(studio) {
     showError();
     try {
       state = await studio.request(`${studio.route}/sites`);
-      $('#sites-storage').textContent = `Site registry: ${state.registry}. Project content stays in its own folder.`;
+      const projectLinks = document.querySelector('#project-links');
+      const current = state.sites.find((site) => site.current);
+      if (projectLinks && current?.daUrl) {
+        renderProjectLinks(projectLinks, current);
+      }
+      $('#sites-storage').textContent = `Site registry: ${state.registry}. Content is stored in a private Studio workspace; code stays in its project folder.`;
       status.textContent = `${state.sites.length} local site${state.sites.length === 1 ? '' : 's'}`;
       render();
     } catch (reason) {

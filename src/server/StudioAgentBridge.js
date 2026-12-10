@@ -56,6 +56,7 @@ export default class StudioAgentBridge {
     this.autoApproved = new Set();
     this.keyed = new Map();
     this.turnTools = new Map();
+    this.actions = new Map();
   }
 
   event(type, text, fields = {}) {
@@ -183,6 +184,7 @@ export default class StudioAgentBridge {
       events: this.events.filter((event) => event.sequence > after),
       permissions: [...this.permissions.values()]
         .map(({ id, tool, options }) => ({ id, tool, options })),
+      actions: [...this.actions.values()].map(({ action }) => action),
     };
   }
 
@@ -285,7 +287,7 @@ export default class StudioAgentBridge {
    * Starts the agent and opens a conversation: a new one, or with `sessionId` a previous one
    * (session/load replays its history; session/resume continues it without history).
    */
-  async connect(agent, { sessionId } = {}) {
+  async connect(agent, { sessionId, mcpServers = [] } = {}) {
     if (this.child) {
       fail(409, 'Disconnect the current agent before starting another conversation.');
     }
@@ -297,6 +299,7 @@ export default class StudioAgentBridge {
     }
     const [command, ...args] = ACP_COMMANDS[agent];
     this.agent = agent;
+    this.mcpServers = mcpServers;
     this.sessionId = null;
     this.events = [];
     this.keyed.clear();
@@ -313,6 +316,7 @@ export default class StudioAgentBridge {
       shell: process.platform === 'win32',
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
+      env: { ...process.env, SKILL_CHAR_BUDGET: process.env.SKILL_CHAR_BUDGET || '64000' },
     });
     this.child = child;
     let buffer = '';
@@ -370,7 +374,7 @@ export default class StudioAgentBridge {
       if (sessionId) {
         await this.resume(sessionId);
       } else {
-        const session = await this.rpc('session/new', { cwd: this.directory, mcpServers: [] });
+        const session = await this.rpc('session/new', { cwd: this.directory, mcpServers: this.mcpServers });
         this.sessionId = session.sessionId;
         if (!this.sessionId) {
           throw new Error('The agent did not create a conversation.');
@@ -397,7 +401,7 @@ export default class StudioAgentBridge {
   }
 
   async resume(sessionId) {
-    const params = { sessionId, cwd: this.directory, mcpServers: [] };
+    const params = { sessionId, cwd: this.directory, mcpServers: this.mcpServers };
     if (this.capabilities.loadSession) {
       this.sessionId = sessionId;
       this.state = 'loading';
@@ -419,6 +423,47 @@ export default class StudioAgentBridge {
       this.close();
     }, 30 * 60 * 1000);
     this.idleTimer.unref();
+  }
+
+  requestAction(name, args, context) {
+    if (this.state !== 'working' || this.actions.size) {
+      fail(409, 'Studio actions require a working agent and run one at a time.');
+    }
+    const id = crypto.randomUUID();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.actions.delete(id);
+        reject(Object.assign(Error('Studio did not complete the action. Check the browser before retrying.'), { status: 408 }));
+      }, 120000);
+      timer.unref();
+      this.actions.set(id, {
+        action: {
+          id,
+          name,
+          args,
+          clientId: context.clientId,
+          page: context.page,
+          revision: context.editorRevision,
+        },
+        finish: (result, error) => {
+          clearTimeout(timer);
+          this.actions.delete(id);
+          if (error) {
+            reject(Object.assign(Error(error), { status: 409 }));
+          } else {
+            resolve(result);
+          }
+        },
+      });
+    });
+  }
+
+  completeAction(id, clientId, result, error) {
+    const pending = this.actions.get(id);
+    if (!pending || pending.action.clientId !== clientId) {
+      fail(404, 'This Studio action is no longer pending for this browser.');
+    }
+    pending.finish(result, typeof error === 'string' ? error.slice(0, 1000) : null);
   }
 
   /**
@@ -508,6 +553,9 @@ export default class StudioAgentBridge {
         this.write({ id: permission.requestId, result: { outcome: { outcome: 'cancelled' } } });
       }
       this.permissions.clear();
+      for (const pending of this.actions.values()) {
+        pending.finish(null, 'The author stopped this Studio action.');
+      }
     }
     return this.snapshot();
   }
@@ -600,6 +648,9 @@ export default class StudioAgentBridge {
       this.write({ id: permission.requestId, result: { outcome: { outcome: 'cancelled' } } });
     }
     this.permissions.clear();
+    for (const action of this.actions.values()) {
+      action.finish(null, 'The agent disconnected before the Studio action completed.');
+    }
     const { child } = this;
     this.child = null;
     this.state = 'disconnected';

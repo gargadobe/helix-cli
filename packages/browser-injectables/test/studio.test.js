@@ -55,8 +55,8 @@ describe('Studio launcher browser', () => {
       const mode = dashboard.querySelector('#sites-mode');
       const directory = dashboard.querySelector('#sites-directory');
       dashboard.querySelector('#sites-add').click();
-      assert.equal(mode.value, 'create');
-      assert.equal(directory.value, '/projects/my-site');
+      assert.equal(mode.value, 'github');
+      assert.isFalse(dashboard.querySelector('#sites-github').hidden);
       dashboard.querySelector('#sites-existing').click();
       assert.equal(mode.value, 'existing');
       assert.equal(directory.value, '');
@@ -78,8 +78,8 @@ describe('Local content Studio browser', () => {
   }
 
   async function answerDialog(accept) {
-    await waitFor(() => doc.querySelector('dialog').open);
-    const dialog = doc.querySelector('dialog');
+    await waitFor(() => doc.querySelector('dialog[open]'));
+    const dialog = doc.querySelector('dialog[open]');
     const closed = new Promise((resolve) => {
       dialog.addEventListener('close', resolve, { once: true });
     });
@@ -761,7 +761,7 @@ describe('Local content Studio browser', () => {
     selection.addRange(range);
     const paste = new Event('paste', { cancelable: true });
     Object.defineProperty(paste, 'clipboardData', {
-      value: { getData: () => '<img src=x onerror=alert(1)>' },
+      value: { files: [], getData: (type) => (type === 'text/plain' ? '<img src=x onerror=alert(1)>' : '') },
     });
     editor.dispatchEvent(paste);
     assert.isNull(editor.querySelector('img'));
@@ -817,7 +817,7 @@ describe('Local content Studio browser', () => {
     edit('Saved nested media');
     doc.querySelector('#save').click();
     await waitFor(() => doc.querySelector('#save').disabled);
-    assert.include(frame.contentWindow.model.html, 'src="/products/photo.webp"');
+    assert.include(frame.contentWindow.model.html, 'src="./photo.webp"');
   });
 
   it('undoes and redoes typing with the caret and saved state intact', async () => {
@@ -970,6 +970,20 @@ describe('Local content Studio browser', () => {
     assert.equal(editor.children.length, 3);
   });
 
+  it('omits blank spacer paragraphs from Outline without removing authored content', async () => {
+    const section = editor.firstElementChild;
+    section.insertAdjacentHTML('afterbegin', '<p> </p><p><br></p><h2>Meaningful heading</h2>');
+    section.insertAdjacentHTML('beforeend', '<p><br></p><p><img src="image.png" alt="Example"></p>');
+    const before = section.innerHTML;
+    editor.dispatchEvent(new Event('input'));
+    doc.querySelector('#tab-outline').click();
+    await waitFor(() => doc.querySelector('#outline').textContent.includes('Meaningful heading'));
+    const text = doc.querySelector('#outline').textContent;
+    assert.notInclude(text, 'Empty');
+    assert.include(text, 'Meaningful heading');
+    assert.include(text, 'Image');
+    assert.equal(section.innerHTML, before);
+  });
   it('collapses the selected Outline descendant without editing, preserves disclosure state and reveals editor selection', async () => {
     doc.querySelector('#tab-outline').click();
     const outline = doc.querySelector('#outline');
@@ -1119,7 +1133,7 @@ describe('Local content Studio browser', () => {
     await waitFor(() => frame.contentWindow.deleted && doc.querySelector('#state').textContent === 'No page');
     assert.isTrue(doc.querySelector('#save').disabled);
     assert.isTrue(doc.querySelector('#reload').disabled);
-    await waitFor(() => doc.querySelector('#document').contentDocument.body.textContent.includes('Your next page'));
+    await waitFor(() => doc.querySelector('#document').contentDocument?.body?.textContent.includes('Your next page'));
     assert.isFalse(doc.querySelector('#document').contentDocument.body.isContentEditable);
   });
 
@@ -1141,6 +1155,10 @@ describe('Local content Studio browser', () => {
     doc.querySelector('#tab-ai').click();
     await waitFor(() => doc.querySelector('#agent-list button'));
     doc.querySelector('#agent-list button').click();
+    await waitFor(() => doc.querySelector('.session-dialog[open]'));
+    const session = doc.querySelector('.session-dialog');
+    session.querySelector('[value="fresh"]').click();
+    session.querySelector('[type="submit"]').click();
     await waitFor(() => !doc.querySelector('#agent-send').disabled);
   }
 
@@ -1149,6 +1167,184 @@ describe('Local content Studio browser', () => {
     prompt.value = text;
     prompt.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   }
+
+  it('executes the complete assistant Studio workflow using the real editor and mocked DA/EDS', async () => {
+    await connectAgent();
+    sendPrompt('Create and insert a demo block, save, push to DA, preview, publish and open live.');
+    await waitFor(() => frame.contentWindow.sentPrompt);
+    const { clientId } = frame.contentWindow.sentPrompt;
+    frame.contentWindow.deliveryState = { file: 'index.html', revision: 'saved', synced: false };
+    frame.contentWindow.changeState = {
+      mode: 'http',
+      destination: 'https://da.live/#/org/site',
+      revision: 'review-revision',
+      files: [{ path: 'index.html' }],
+    };
+    let id = 0;
+    const perform = async (name, args = {}, confirmation = true) => {
+      id += 1;
+      frame.contentWindow.agentState.actions = [{
+        id: String(id),
+        name,
+        args,
+        clientId,
+        page: frame.contentWindow.editorContext.page,
+        revision: frame.contentWindow.model.revision,
+      }];
+      if (confirmation) {
+        await answerDialog(true);
+      }
+      await waitFor(() => frame.contentWindow.agentActionResults?.length === id);
+      const completed = frame.contentWindow.agentActionResults.at(-1);
+      assert.isUndefined(completed.error);
+      return completed.result;
+    };
+    await perform('create_block', { name: 'demo-card' });
+    assert.isTrue(frame.contentWindow.blocks.some((block) => block.name === 'demo-card'));
+    await perform('insert_block', { name: 'demo-card' });
+    assert.include(editor.textContent, 'Inserted demo-card');
+    assert.include(doc.querySelector('#agent-current-page').textContent, 'Unsaved draft');
+    await perform('save_page', {}, false);
+    assert.include(frame.contentWindow.model.html, 'Demo Card');
+    assert.notInclude(frame.contentWindow.model.html, 'data-studio-selected');
+    assert.include(doc.querySelector('#agent-current-page').textContent, 'Saved locally');
+    await perform('push_to_da');
+    assert.deepEqual(frame.contentWindow.reviewedContent.paths, ['index.html']);
+    assert.deepEqual(frame.contentWindow.publishedContent.paths, ['index.html']);
+    await perform('eds_preview', {}, false);
+    await perform('publish_page');
+    assert.deepEqual(frame.contentWindow.edsCalls.map(({ action }) => action), ['preview', 'publish']);
+    assert.isTrue(frame.contentWindow.edsCalls[1].body.confirm);
+    let opened;
+    frame.contentWindow.open = (url, target, features) => {
+      opened = { url, target, features };
+      return null;
+    };
+    await perform('open_url', { target: 'live' });
+    assert.include(opened.url, 'https://main--site--org.aem.live/');
+    assert.equal(opened.target, '_blank');
+    assert.equal(opened.features, 'noopener,noreferrer');
+  });
+
+  it('confirms migration from legacy DA and uploads only the current page', async () => {
+    await connectAgent();
+    sendPrompt('Push only this page to DA.');
+    await waitFor(() => frame.contentWindow.sentPrompt);
+    frame.contentWindow.deliveryState = { file: 'index.html', revision: 'original', synced: false };
+    frame.contentWindow.changeState = {
+      destination: 'org/site',
+      revision: 'review-revision',
+      files: [{ path: 'index.html' }, { path: 'unrelated.html' }],
+    };
+    frame.contentWindow.agentState.actions = [{
+      id: 'legacy-single-page',
+      name: 'push_to_da',
+      args: {},
+      clientId: frame.contentWindow.sentPrompt.clientId,
+      page: frame.contentWindow.sentPrompt.page,
+      revision: frame.contentWindow.model.revision,
+    }];
+    await answerDialog(true);
+    await answerDialog(true);
+    await waitFor(() => frame.contentWindow.agentActionResults?.length === 1);
+    assert.isUndefined(frame.contentWindow.agentActionResults[0].error);
+    assert.deepEqual(frame.contentWindow.connectedContent, { org: 'org', site: 'site' });
+    assert.deepEqual(frame.contentWindow.reviewedContent.paths, ['index.html']);
+    assert.deepEqual(frame.contentWindow.publishedContent.paths, ['index.html']);
+  });
+
+  it('leaves the legacy DA connection unchanged when migration is declined', async () => {
+    await connectAgent();
+    sendPrompt('Push only this page to DA.');
+    await waitFor(() => frame.contentWindow.sentPrompt);
+    frame.contentWindow.deliveryState = { file: 'index.html', revision: 'original', synced: false };
+    frame.contentWindow.changeState = {
+      destination: 'org/site',
+      revision: 'review-revision',
+      files: [{ path: 'index.html' }, { path: 'unrelated.html' }],
+    };
+    frame.contentWindow.agentState.actions = [{
+      id: 'declined-migration',
+      name: 'push_to_da',
+      args: {},
+      clientId: frame.contentWindow.sentPrompt.clientId,
+      page: frame.contentWindow.sentPrompt.page,
+      revision: frame.contentWindow.model.revision,
+    }];
+    await answerDialog(false);
+    await waitFor(() => frame.contentWindow.agentActionResults?.length === 1);
+    assert.include(frame.contentWindow.agentActionResults[0].error, 'author cancelled');
+    assert.isUndefined(frame.contentWindow.connectedContent);
+    assert.isUndefined(frame.contentWindow.publishedContent);
+  });
+
+  it('ignores another browser’s tool action and refuses a declined live publish', async () => {
+    await connectAgent();
+    sendPrompt('Publish this page.');
+    await waitFor(() => frame.contentWindow.sentPrompt);
+    frame.contentWindow.agentState.actions = [{
+      id: 'declined-live',
+      name: 'publish_page',
+      args: {},
+      clientId: 'another-browser',
+      page: frame.contentWindow.sentPrompt.page,
+      revision: frame.contentWindow.model.revision,
+    }];
+    await new Promise((resolve) => {
+      setTimeout(resolve, 600);
+    });
+    assert.isNull(doc.querySelector('dialog[open]'));
+    assert.isUndefined(frame.contentWindow.edsCalls);
+    frame.contentWindow.agentState.actions[0].clientId = frame.contentWindow.sentPrompt.clientId;
+    await answerDialog(false);
+    await waitFor(() => frame.contentWindow.agentActionResults?.length === 1);
+    assert.include(frame.contentWindow.agentActionResults[0].error, 'author cancelled');
+    assert.isUndefined(frame.contentWindow.edsCalls);
+  });
+
+  it('does not create a block after the author stops its pending confirmation', async () => {
+    await connectAgent();
+    sendPrompt('Create a block.');
+    await waitFor(() => frame.contentWindow.sentPrompt);
+    frame.contentWindow.agentState.actions = [{
+      id: 'stopped-create',
+      name: 'create_block',
+      args: { name: 'cancelled-block' },
+      clientId: frame.contentWindow.sentPrompt.clientId,
+      page: frame.contentWindow.sentPrompt.page,
+      revision: frame.contentWindow.model.revision,
+    }];
+    await waitFor(() => doc.querySelector('dialog[open] [value="confirm"]'));
+    doc.querySelector('#agent-stop').click();
+    await waitFor(() => frame.contentWindow.agentCancelled);
+    await answerDialog(true);
+    await waitFor(() => frame.contentWindow.agentActionResults?.length === 1);
+    assert.include(frame.contentWindow.agentActionResults[0].error, 'no longer active');
+    assert.isFalse(frame.contentWindow.blocks.some(({ name }) => name === 'cancelled-block'));
+  });
+
+  it('does not create a block after its tool request expires during confirmation', async () => {
+    await connectAgent();
+    sendPrompt('Create a block.');
+    await waitFor(() => frame.contentWindow.sentPrompt);
+    frame.contentWindow.agentState.actions = [{
+      id: 'expired-create',
+      name: 'create_block',
+      args: { name: 'expired-block' },
+      clientId: frame.contentWindow.sentPrompt.clientId,
+      page: frame.contentWindow.sentPrompt.page,
+      revision: frame.contentWindow.model.revision,
+    }];
+    await waitFor(() => doc.querySelector('dialog[open] [value="confirm"]'));
+    frame.contentWindow.agentState.actions = [];
+    await new Promise((resolve) => {
+      setTimeout(resolve, 600);
+    });
+    await answerDialog(true);
+    await waitFor(() => frame.contentWindow.agentActionResults?.length === 1);
+    assert.include(frame.contentWindow.agentActionResults[0].error, 'no longer active');
+    assert.isFalse(frame.contentWindow.blocks.some(({ name }) => name === 'expired-block'));
+  });
 
   it('opens the AI assistant in place of the sidebar from the rail with current page context', async () => {
     let context;
@@ -1505,8 +1701,11 @@ describe('Local content Studio browser', () => {
     finishDrawing('teaser', 2);
     const review = doc.querySelector('.draft-review');
     await waitFor(() => review.open);
+    const closed = new Promise((resolve) => {
+      review.addEventListener('close', resolve, { once: true });
+    });
     review.querySelector('.dialog-actions button:not(.primary):not(.draft-discard)').click();
-    await waitFor(() => !review.open);
+    await closed;
     const controls = doc.querySelector('#agent-log .draft-controls');
     assert.equal(controls.dataset.status, 'pending');
     controls.querySelector('button').click();

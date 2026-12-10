@@ -13,6 +13,8 @@
 // 20px stroke icons in the spirit of Spectrum workflow icons.
 const PATHS = {
   studio: 'M3.5 16.5l5-13h3l5 13h-4l-3.5-9l-2 5h3',
+  github: 'M7 17v-3c-3 .5-3-1.5-4-2 M13 17v-3c0-1-.5-1.5-1-1.5c3-.5 5-1.5 5-5c0-1-.5-2-1-2.5c.5-1.5 0-3 0-3s-1.5 0-3 1c-2-.5-4-.5-6 0c-1.5-1-3-1-3-1s-.5 1.5 0 3C3.5 5.5 3 6.5 3 7.5c0 3.5 2 4.5 5 5c-.5.5-1 1-1 1.5',
+  da: 'M4 3h7l5 5v9H4z M11 3v5h5 M6.5 10v4h1a2 2 0 0 0 0-4z M11 14l1.5-4L14 14 M11.5 12.5h2',
   pages: 'M5 2.75h6.5L15 6.25v11H5z M11.5 2.75v3.5H15 M7.5 10h5 M7.5 13h5',
   folder: 'M2.5 5.5V16h15V6H10L8 4H2.5z',
   'folder-open': 'M2.5 8V4h5l2 2h8v3 M2.5 8h15l-2 8H4z',

@@ -676,5 +676,20 @@ export function initBlockPicker(studio) {
   studio.on('change', describeTarget);
   studio.on('saved', () => load());
   studio.on('project-changed', () => load());
+  studio.on('insert-block', async ({ name, resolve, reject }) => {
+    try {
+      const result = await studio.request(`${studio.route}/blocks?source=project`);
+      const block = result.blocks.find((entry) => entry.name === name && entry.inProject);
+      if (!block || block.conflict || ['header', 'footer'].includes(name)) {
+        throw Error('Choose an installed, insertable project block.');
+      }
+      if (!await insert(block)) {
+        throw Error('Studio could not insert the block. Check its error before retrying.');
+      }
+      resolve();
+    } catch (error) {
+      reject(error);
+    }
+  });
   load();
 }

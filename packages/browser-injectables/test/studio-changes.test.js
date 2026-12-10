@@ -854,6 +854,7 @@ describe('Studio Changes panel', () => {
     Object.assign(state.content, {
       mode: 'http', canConnect: true, canPublish: false, reviewed: [],
     });
+    studio.project = { daUrl: 'https://da.live/#/org/site' };
     const { mutate } = studio;
     studio.mutate = async (...args) => {
       const result = await mutate(...args);
@@ -866,7 +867,7 @@ describe('Studio Changes panel', () => {
     };
     await open();
     accepted = true;
-    panel.querySelector('[aria-label="DA organization/site"]').value = 'org/site';
+    assert.equal(panel.querySelector('[aria-label="DA organization/site"]').value, 'org/site');
     panel.querySelector('[data-da-action="connect"]').click();
     await waitFor(() => panel.querySelector('[data-da-file]'));
     assert.deepEqual(mutations[0], [

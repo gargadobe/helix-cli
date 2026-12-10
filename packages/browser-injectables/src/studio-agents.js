@@ -13,6 +13,7 @@ import { icon } from './studio-icons.js';
 import { renderMarkdown, lineDiff } from './studio-markdown.js';
 import { createDrawDialog } from './studio-draw.js';
 import { createSessionDialog } from './studio-session.js';
+import { executeStudioAction } from './studio-agent-tools.js';
 import {
   isBlock, isSection, blockInfo, excerpt,
 } from './studio-model.js';
@@ -214,6 +215,30 @@ export function initAgentWorkspace(studio) {
   let current = null;
   let pageSync = Promise.resolve();
   let pageSyncQueued = false;
+  const clientId = window.crypto.randomUUID();
+  const handledActions = new Set();
+  let activeActions = new Set();
+  let contextTimer;
+  const contextBody = () => ({
+    clientId,
+    page: studio.pagePath || null,
+    revision: studio.revision,
+    dirty: studio.dirty,
+    ...(studio.dirty ? { html: (studio.html || '').slice(0, 128000) } : {}),
+    ...(selection && includeSelection ? {
+      selection: { section: selection.section, name: selection.name, text: selection.text },
+    } : {}),
+  });
+  let contextRequest = Promise.resolve();
+  const publishContext = () => {
+    clearTimeout(contextTimer);
+    const context = contextBody();
+    contextRequest = contextRequest.then(() => studio.mutate(`${studio.route}/agent/context`, 'POST', context))
+      .catch(() => {
+        // Message submission validates the context again and reports any failure.
+      });
+    return contextRequest;
+  };
 
   // Reloads the open page as soon as the agent changes it on disk, rather than at turn end.
   const reloadChangedPage = async () => {
@@ -571,6 +596,25 @@ export function initAgentWorkspace(studio) {
       handoff = snapshot.handoff || null;
     }
     canDraw = Boolean(snapshot.images);
+    activeActions = new Set((snapshot.actions || []).map(({ id }) => id));
+    const isActionActive = (id) => expected === epoch && state === 'working'
+      && !cancelling && activeActions.has(id);
+    for (const requested of snapshot.actions || []) {
+      if (requested.clientId === clientId && !handledActions.has(requested.id)) {
+        handledActions.add(requested.id);
+        if (handledActions.size > 512) {
+          handledActions.delete(handledActions.values().next().value);
+        }
+        const isCurrent = isActionActive.bind(null, requested.id);
+        executeStudioAction(studio, requested, isCurrent).then(async (result) => {
+          await publishContext();
+          await action(`actions/${requested.id}`, { clientId, result });
+        }).catch(async (error) => {
+          showError(error);
+          await action(`actions/${requested.id}`, { clientId, error: error.message }).catch(() => {});
+        });
+      }
+    }
     building = snapshot.draft || null;
     const reviews = [];
     pendingApprovals = snapshot.permissions.length;
@@ -969,6 +1013,16 @@ export function initAgentWorkspace(studio) {
   };
 
   const syncContext = () => {
+    const pageLabel = $('#agent-current-page');
+    if (pageLabel) {
+      pageLabel.textContent = studio.pagePath
+        ? `Editing ${studio.pagePath} · ${studio.dirty ? 'Unsaved draft' : 'Saved locally'}`
+        : 'No page open in the editor';
+      pageLabel.title = pageLabel.textContent;
+    }
+    if ($('#agent-page')) {
+      $('#agent-page').textContent = studio.pagePath || 'No page open';
+    }
     pageChip.hidden = !studio.pagePath;
     selectionChip.hidden = !selection || !studio.pagePath;
     if (selection) {
@@ -1394,7 +1448,7 @@ export function initAgentWorkspace(studio) {
     state = 'working';
     activity = 'thinking';
     syncView();
-    const body = { text, page: studio.pagePath };
+    const body = { text, ...contextBody() };
     if (selection && includeSelection && studio.pagePath) {
       body.selection = { section: selection.section, name: selection.name, text: selection.text };
     }
@@ -1504,14 +1558,34 @@ export function initAgentWorkspace(studio) {
     selection = node ? describeSelection(node) : null;
     includeSelection = true;
     syncContext();
+    if (!dock.hidden) {
+      publishContext();
+    }
   });
   studio.on('page', () => {
     selection = null;
     syncContext();
+    if (!dock.hidden || state !== 'disconnected') {
+      publishContext();
+    }
   });
+  const contextChanged = () => {
+    syncContext();
+    if (!dock.hidden || state !== 'disconnected') {
+      clearTimeout(contextTimer);
+      contextTimer = setTimeout(publishContext, 200);
+    }
+  };
+  studio.on('change', contextChanged);
+  studio.on('saved', contextChanged);
   studio.on('agent-open', () => {
+    syncContext();
+    publishContext();
     load();
     poll();
   });
-  window.addEventListener('pagehide', () => clearTimeout(timer));
+  window.addEventListener('pagehide', () => {
+    clearTimeout(timer);
+    clearTimeout(contextTimer);
+  });
 }

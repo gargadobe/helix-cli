@@ -84,6 +84,15 @@ create the pinned Adobe boilerplate in a new folder. An optional EDS preview/liv
 URL imports content over HTTP when `content/` is absent; existing content is kept.
 Switching sites checks for unsaved edits before leaving the current workspace.
 
+GitHub and DA icon links appear on every site card and beside the project name.
+GitHub uses the project's Git remote; DA uses its saved content connection.
+When opening a project without a DA destination, Studio asks for `organization/site`
+or a DA URL such as `https://da.live/#/organization/site`. The destination is saved
+privately and reused on later opens. Cancel leaves the DA header icon available
+to finish setup. Saving this link does not import or publish content; **Connect DA
+publishing** remains a separate, authenticated action and prefills the saved destination.
+Unconfigured connections appear as unavailable icons rather than guessed links.
+
 The private site registry lives in `~/.aem/aem-studio/sites/`; new projects default
 to `~/.aem/aem-studio/projects/`. Existing projects stay where they are. Registry
 records contain paths and connection metadata, not authentication tokens.
@@ -401,6 +410,23 @@ the files it changed with a shortcut to **Review changes**, and refreshes the
 block catalog, page list, and rendered preview. The editor reloads only when there
 are no unsaved browser edits; otherwise Studio preserves those edits and asks you
 to review the disk changes.
+The assistant header always identifies the page open in the editor and whether it
+has an unsaved draft. A project-scoped **aem-studio MCP server** gives the native
+agent live editor context and tools for opening/creating pages, creating/inserting
+blocks, saving, undo/redo, switching panels, DA upload, EDS preview/live publish,
+and opening the current page URL. For example: “Create a block, insert it on this
+page, save, push this page to DA, preview it, publish it, and open the live URL.”
+Studio executes editor tools in the originating browser, rejects stale actions,
+and requires separate author confirmation for local structural changes, DA upload,
+live publishing, and opening a new tab. Auto-approve does not bypass these dialogs.
+DA publishing must already be connected. New block JS/CSS remains local until
+separately committed and pushed to the project's Git repository; DA upload and
+EDS delivery do not deploy local code.
+For legacy content repositories with other changed pages, the assistant first
+asks to enable API-only uploads to the existing DA destination. This preserves
+local pages and legacy Git history, then separately reviews and confirms uploading
+only the current page.
+
 **Disconnect** ends the conversation, but does not undo files already changed.
 For GitHub Copilot and OpenCode, **Continue in your terminal** (the terminal icon
 in the assistant header, or the button after a conversation ends) shows the

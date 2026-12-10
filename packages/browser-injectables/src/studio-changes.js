@@ -731,6 +731,9 @@ export function initChanges(studio) {
           label.textContent = 'DA destination';
           const input = document.createElement('input');
           input.placeholder = 'organization/site';
+          if (studio.project?.daUrl) {
+            input.value = new URL(studio.project.daUrl).hash.replace(/^#\//, '');
+          }
           input.setAttribute('aria-label', 'DA organization/site');
           input.addEventListener('input', () => input.setCustomValidity(''));
           label.append(input);
