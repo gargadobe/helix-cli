@@ -15,9 +15,14 @@ import fs from 'fs/promises';
 import http from 'http';
 import path from 'path';
 import { EventEmitter } from 'events';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import sinon from 'sinon';
 import StudioSites from '../src/server/StudioSites.js';
+import { contentDirectory } from '../src/content/studio-workspace.js';
 import { createTestRoot } from './utils.js';
+
+const execFileAsync = promisify(execFile);
 
 describe('Studio local site registry', () => {
   let root;
@@ -166,6 +171,74 @@ describe('Studio local site registry', () => {
     assert.equal(await fs.readFile(path.join(directory, 'content/index.html'), 'utf8'), 'Keep authored content');
     const entries = (await manager.list()).sites;
     assert.equal(entries.find((entry) => entry.directory === directory).running, false);
+  });
+
+  it('clones a GitHub site into the projects folder and adds starter pages when none are published', async () => {
+    const github = {
+      status: sinon.stub().resolves({ content: false, previewUrl: 'https://main--new-site--octo.aem.page/' }),
+      clone: sinon.stub().callsFake(async (owner, repo, target) => {
+        await fs.mkdir(path.join(target, 'scripts'), { recursive: true });
+        await fs.mkdir(path.join(target, '.git'));
+        await fs.writeFile(path.join(target, 'scripts/aem.js'), '');
+      }),
+    };
+    const sites = new StudioSites(manager.project, manager.server, {
+      directory: manager.directory, launch, github,
+    });
+    const target = path.join(manager.directory, 'projects', 'new-site');
+    launch.callsFake(async (options) => {
+      sessionId = crypto.createHash('sha256').update(options.directory).digest('hex');
+      return { url, child };
+    });
+    try {
+      await assert.rejects(sites.open({ mode: 'github', owner: 'octo', repo: 'Bad_Name' }), { status: 400 });
+      const result = await sites.open({ mode: 'github', owner: 'octo', repo: 'new-site' });
+      assert.equal(result.url, url);
+      sinon.assert.calledWith(github.clone, 'octo', 'new-site', target);
+      const real = await fs.realpath(target);
+      assert.deepEqual(launch.lastCall.args[0], { directory: real, source: 'https://main--new-site--octo.aem.page/', create: false });
+      assert.match(await fs.readFile(path.join(contentDirectory(real), 'index.html'), 'utf8'), /new-site/);
+      await assert.rejects(sites.open({ mode: 'github', owner: 'octo', repo: 'new-site' }), { status: 409 });
+      assert.equal(github.clone.callCount, 1);
+    } finally {
+      sites.close();
+    }
+  });
+
+  it('reopens an earlier clone and falls back to starter pages when the import fails', async () => {
+    const target = path.join(manager.directory, 'projects', 'imported');
+    await fs.mkdir(path.join(target, 'scripts'), { recursive: true });
+    await fs.writeFile(path.join(target, 'scripts/aem.js'), '');
+    await execFileAsync('git', ['init', '--quiet', target]);
+    await execFileAsync('git', ['-C', target, 'remote', 'add', 'origin', 'https://github.com/octo/imported.git']);
+    const github = {
+      status: sinon.stub().resolves({ content: true, previewUrl: 'https://main--imported--octo.aem.page/' }),
+      clone: sinon.stub().rejects(Error('must not clone again')),
+    };
+    const sites = new StudioSites(manager.project, manager.server, {
+      directory: manager.directory, launch, github,
+    });
+    let attempts = 0;
+    launch.callsFake(async (options) => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw Error('Unable to import site content: 404');
+      }
+      sessionId = crypto.createHash('sha256').update(options.directory).digest('hex');
+      return { url, child };
+    });
+    try {
+      const result = await sites.open({ mode: 'github', owner: 'octo', repo: 'imported' });
+      assert.equal(result.url, url);
+      assert.equal(attempts, 2);
+      sinon.assert.notCalled(github.clone);
+      assert.match(await fs.readFile(path.join(contentDirectory(await fs.realpath(target)), 'index.html'), 'utf8'), /imported/);
+      await fs.rm(path.join(target, '.git'), { recursive: true });
+      await execFileAsync('git', ['init', '--quiet', target]);
+      await assert.rejects(sites.open({ mode: 'github', owner: 'octo', repo: 'imported' }), { status: 409 });
+    } finally {
+      sites.close();
+    }
   });
 
   it('does not trust reused ports or remote endpoints in registry records', async () => {

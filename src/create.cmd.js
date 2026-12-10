@@ -23,6 +23,26 @@ export const BOILERPLATE_REF = '9a904130e124feebeee199f35eddb8fc8931488e';
 const CLI_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const escape = (text) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
+/**
+ * Writes starter pages into <directory>/content, or into an explicit content folder such as
+ * a Studio workspace. Studio moves <directory>/content into its workspace on first open.
+ */
+export async function writeStarterContent(
+  directory,
+  name,
+  target = path.join(directory, CONTENT_DIR),
+) {
+  const title = escape(name);
+  const pages = {
+    'index.html': `<body><main><div><h1>${title}</h1><p>Your new Edge Delivery Services site. Open Studio to edit this page.</p></div><div><div class="cards"><div><div><h2>Build with blocks</h2><p>Use the Studio block picker to add project and collection blocks.</p></div></div></div></div></main></body>`,
+    'about.html': '<body><main><div><h1>About</h1><p>Tell your visitors about your project.</p></div></main></body>',
+    'nav.html': `<body><main><div><p><a href="/">${title}</a></p></div><div><ul><li><a href="/">Home</a></li><li><a href="/about">About</a></li></ul></div><div></div></main></body>`,
+    'footer.html': `<body><main><div><p>${title} - built with Edge Delivery Services.</p></div></main></body>`,
+  };
+  await fs.mkdir(target, { recursive: true });
+  await Promise.all(Object.entries(pages).map(([file, html]) => fs.writeFile(path.join(target, file), `${html}\n`, { flag: 'wx' })));
+}
+
 export default class CreateCommand extends AbstractCommand {
   withStarterContent(value) {
     this.starterContent = value;
@@ -75,16 +95,8 @@ export default class CreateCommand extends AbstractCommand {
           throw error;
         }
       });
-      const title = escape(path.basename(target));
-      const pages = {
-        'index.html': `<body><main><div><h1>${title}</h1><p>Your new Edge Delivery Services site. Open Studio to edit this page.</p></div><div><div class="cards"><div><div><h2>Build with blocks</h2><p>Use the Studio block picker to add project and collection blocks.</p></div></div></div></div></main></body>`,
-        'about.html': '<body><main><div><h1>About</h1><p>Tell your visitors about your project.</p></div></main></body>',
-        'nav.html': `<body><main><div><p><a href="/">${title}</a></p></div><div><ul><li><a href="/">Home</a></li><li><a href="/about">About</a></li></ul></div><div></div></main></body>`,
-        'footer.html': `<body><main><div><p>${title} - built with Edge Delivery Services.</p></div></main></body>`,
-      };
       if (this.starterContent !== false) {
-        await fs.mkdir(path.join(template, CONTENT_DIR));
-        await Promise.all(Object.entries(pages).map(([file, html]) => fs.writeFile(path.join(template, CONTENT_DIR, file), `${html}\n`)));
+        await writeStarterContent(template, path.basename(target));
       }
       await fs.appendFile(path.join(template, '.gitignore'), '\n.env\n.env.*\n');
       await fs.appendFile(path.join(template, '.hlxignore'), `\n${CONTENT_DIR}/**\n`);

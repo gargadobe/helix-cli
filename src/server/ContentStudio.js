@@ -26,6 +26,8 @@ import describeTheme, { themeInstructions } from './StudioTheme.js';
 import StudioChanges from './StudioChanges.js';
 import localEditors from './StudioLocalEditors.js';
 import StudioSites from './StudioSites.js';
+import StudioGitHub from './StudioGitHub.js';
+import StudioSiteSetup from './StudioSiteSetup.js';
 import StudioEds from './StudioEds.js';
 import StudioDeveloper from './StudioDeveloper.js';
 import StudioBlockWorkbench from './StudioBlockWorkbench.js';
@@ -88,7 +90,7 @@ export function describeSelection(selection) {
   return ` The author has selected ${target}${text ? ` (it begins: "${text}")` : ''}. Apply requests about "this", "the selection" or "this section" to that content.`;
 }
 
-const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-block-variants.js', 'studio-block-thumbnails.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-draw.js', 'studio-markdown.js', 'studio-dialog.js', 'studio-changes.js', 'studio-eds.js', 'studio-reset.js', 'studio-images.js', 'studio-session.js', 'studio-comparison.js', 'studio-sites.js', 'studio-sites.css', 'studio-developer.js', 'studio-developer-checks.js', 'studio-developer.css', 'studio-playground-runtime.js', 'studio.css'];
+const ASSET_FILES = ['studio.js', 'studio-model.js', 'studio-blocks.js', 'studio-block-variants.js', 'studio-block-thumbnails.js', 'studio-outline.js', 'studio-pages.js', 'studio-icons.js', 'studio-layout.js', 'studio-agents.js', 'studio-draw.js', 'studio-markdown.js', 'studio-dialog.js', 'studio-changes.js', 'studio-eds.js', 'studio-reset.js', 'studio-images.js', 'studio-session.js', 'studio-comparison.js', 'studio-sites.js', 'studio-github-setup.js', 'studio-sites.css', 'studio-developer.js', 'studio-developer-checks.js', 'studio-developer.css', 'studio-playground-runtime.js', 'studio.css'];
 
 const SHELL_HEAD = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -259,8 +261,14 @@ export default class ContentStudio {
     this.server = server;
     this.token = crypto.randomBytes(32).toString('hex');
     this.launcher = launcher;
-    this.sites = new StudioSites(project, server, { launcher });
-    this.server.once?.('stopping', () => this.sites.close());
+    this.github = new StudioGitHub();
+    this.sites = new StudioSites(project, server, { launcher, github: this.github });
+    this.siteSetup = new StudioSiteSetup(this.sites);
+    this.server.once?.('stopping', () => {
+      this.sites.close();
+      this.github.cancel();
+      this.siteSetup.close();
+    });
     if (launcher) {
       return;
     }
@@ -640,6 +648,40 @@ export default class ContentStudio {
     }));
     router.post('/sites/open', mutation, json, asyncHandler(async (req, res) => {
       res.json(await this.sites.open(req.body));
+    }));
+    router.get('/github', asyncHandler(async (req, res) => {
+      res.json(await this.github.snapshot());
+    }));
+    router.post('/github/login', mutation, json, asyncHandler(async (req, res) => {
+      res.json(await this.github.login());
+    }));
+    router.post('/github/cancel', mutation, json, asyncHandler(async (req, res) => {
+      this.github.cancel();
+      res.json(await this.github.snapshot());
+    }));
+    router.post('/github/logout', mutation, json, asyncHandler(async (req, res) => {
+      res.json(await this.github.logout());
+    }));
+    router.post('/github/repos', mutation, json, asyncHandler(async (req, res) => {
+      res.status(201).json(await this.github.createRepository(req.body));
+    }));
+    router.get('/github/repos/:owner/:repo', asyncHandler(async (req, res) => {
+      res.json(await this.github.status(req.params.owner, req.params.repo));
+    }));
+    router.get('/github/repos/:owner/:repo/content', asyncHandler(async (req, res) => {
+      res.json(await this.siteSetup.snapshot(req.params.owner, req.params.repo));
+    }));
+    router.post('/github/repos/:owner/:repo/content/auth', mutation, json, asyncHandler(async (req, res) => {
+      const returnTo = new URL(ROUTE, `${req.protocol}://${req.get('host')}`);
+      res.json(await this.siteSetup.signIn(req.params.owner, req.params.repo, {
+        openBrowser: req.body?.openBrowser !== false, returnTo: returnTo.href,
+      }));
+    }));
+    router.post('/github/repos/:owner/:repo/content/auth/cancel', mutation, json, asyncHandler(async (req, res) => {
+      res.json(await this.siteSetup.cancel(req.params.owner, req.params.repo));
+    }));
+    router.post('/github/repos/:owner/:repo/content/pull', mutation, json, asyncHandler(async (req, res) => {
+      res.json(await this.siteSetup.pull(req.params.owner, req.params.repo));
     }));
     if (this.launcher) {
       router.use((req, res) => res.status(404).json({ message: 'Open a local site first.' }));

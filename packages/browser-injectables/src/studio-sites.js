@@ -10,6 +10,7 @@
  * governing permissions and limitations under the License.
  */
 import { icon, iconButton } from './studio-icons.js';
+import { initGitHubSetup } from './studio-github-setup.js';
 
 // eslint-disable-next-line import/prefer-default-export
 export function initSites(studio) {
@@ -33,18 +34,26 @@ export function initSites(studio) {
     <button type="button" class="primary" id="sites-add" aria-expanded="false" aria-controls="sites-form">${launcher ? 'Create new project' : 'Add site'}</button></div>
     <p id="sites-error" class="sites-error" role="alert" hidden></p>
     <form id="sites-form" class="sites-form" hidden>
-      <h3>Add a local site</h3>
-      <label>Setup<select id="sites-mode"><option value="create">Create new EDS site</option>
+      <h3>Add a site</h3>
+      <label>Setup<select id="sites-mode"><option value="github">Create new site on GitHub</option>
       <option value="existing">Open existing project folder</option></select></label>
-      <label>Local project path<input id="sites-directory" required autocomplete="off" spellcheck="false"
+      <ol id="sites-github" class="sites-steps">
+        <li data-step="login"><h4><span class="step-number">1</span>Sign in with GitHub</h4><div class="step-body"></div></li>
+        <li data-step="repo"><h4><span class="step-number">2</span>Create the site repository</h4><div class="step-body"></div></li>
+        <li data-step="sync"><h4><span class="step-number">3</span>Connect AEM Code Sync</h4><div class="step-body"></div></li>
+        <li data-step="content"><h4><span class="step-number">4</span>Connect Adobe content</h4><div class="step-body"></div></li>
+        <li data-step="open"><h4><span class="step-number">5</span>Open in Studio</h4><div class="step-body"></div></li>
+      </ol>
+      <div id="sites-local" class="sites-local" hidden>
+      <label>Local project path<input id="sites-directory" autocomplete="off" spellcheck="false"
       placeholder="~/aem-sites/my-site"></label>
       <label>EDS preview or live URL <span class="hint">(optional)</span>
       <input id="sites-source" type="url" autocomplete="off" spellcheck="false"
       placeholder="https://main--site--org.aem.page/"></label>
-      <p class="hint" id="sites-setup-help">Creates the official Adobe boilerplate in a new folder. Add an EDS URL to import its pages over HTTP, or leave it empty for starter content.</p>
-      <p class="hint">Existing files are never replaced. Creating a site downloads the official boilerplate; no dependencies are installed. This does not create a remote repository or publish content.</p>
+      <p class="hint" id="sites-setup-help">Choose a local EDS code project with Git already initialized. Add its preview/live URL if content has not been imported. Existing local content is preserved.</p>
+      </div>
       <div class="dialog-actions"><button type="button" class="quiet" id="sites-cancel">Cancel</button>
-      <button type="submit" class="primary" id="sites-submit">Create and open</button></div>
+      <button type="submit" class="primary" id="sites-submit">Open in Studio</button></div>
     </form>
     <p id="sites-status" class="hint" role="status" aria-live="polite"></p>
     <ul class="sites-list" aria-label="Local Studio sites"></ul>
@@ -82,6 +91,13 @@ export function initSites(studio) {
         || control.dataset.unavailable === 'true';
     }
   };
+  const submit = $('#sites-submit');
+  const github = initGitHubSetup(studio, $('#sites-github'), {
+    onChange: () => {
+      submit.dataset.unavailable = String(mode.value === 'github' && !github.ready);
+      controls();
+    },
+  });
   const setWorking = (value, text = '') => {
     working = value;
     status.textContent = text;
@@ -91,8 +107,13 @@ export function initSites(studio) {
     form.hidden = !open;
     $('#sites-add').setAttribute('aria-expanded', String(open && setupTrigger === $('#sites-add')));
     existing?.setAttribute('aria-expanded', String(open && setupTrigger === existing));
+    if (open && mode.value === 'github') {
+      github.start();
+    } else {
+      github.stop();
+    }
     if (open) {
-      directory.focus();
+      (mode.value === 'github' ? $('#sites-github button:not(:disabled), #sites-github input') : directory)?.focus();
     } else {
       setupTrigger.focus();
     }
@@ -194,9 +215,6 @@ export function initSites(studio) {
     try {
       state = await studio.request(`${studio.route}/sites`);
       $('#sites-storage').textContent = `Site registry: ${state.registry}. Project content stays in its own folder.`;
-      if (!directory.value && (!launcher || mode.value === 'create')) {
-        directory.value = `${state.defaultDirectory}/my-site`;
-      }
       status.textContent = `${state.sites.length} local site${state.sites.length === 1 ? '' : 's'}`;
       render();
     } catch (reason) {
@@ -227,19 +245,18 @@ export function initSites(studio) {
   $('#sites-cancel').addEventListener('click', () => toggleForm(false));
   search.addEventListener('input', render);
   const updateSetup = () => {
-    const create = mode.value === 'create';
-    if (launcher && state) {
-      const suggested = `${state.defaultDirectory}/my-site`;
-      if (create && !directory.value) {
-        directory.value = suggested;
-      } else if (!create && directory.value === suggested) {
-        directory.value = '';
-      }
+    const viaGitHub = mode.value === 'github';
+    $('#sites-github').hidden = !viaGitHub;
+    $('#sites-local').hidden = viaGitHub;
+    directory.required = !viaGitHub;
+    submit.textContent = viaGitHub ? 'Open in Studio' : 'Open project';
+    submit.dataset.unavailable = String(viaGitHub && !github.ready);
+    if (viaGitHub && !form.hidden) {
+      github.start();
+    } else {
+      github.stop();
     }
-    $('#sites-submit').textContent = create ? 'Create and open' : 'Open project';
-    $('#sites-setup-help').textContent = create
-      ? 'Creates the official Adobe boilerplate in a new folder. Add an EDS URL to import its pages over HTTP, or leave it empty for starter content.'
-      : 'Choose a local EDS code project with Git already initialized. Add its preview/live URL if content has not been imported. Existing local content is preserved.';
+    controls();
   };
   const chooseSetup = (button, value) => {
     const open = form.hidden || setupTrigger !== button;
@@ -250,33 +267,46 @@ export function initSites(studio) {
   };
   $('#sites-add').addEventListener('click', (event) => {
     if (launcher) {
-      chooseSetup(event.currentTarget, 'create');
+      chooseSetup(event.currentTarget, 'github');
     } else {
       toggleForm(form.hidden);
     }
   });
   existing?.addEventListener('click', (event) => chooseSetup(event.currentTarget, 'existing'));
+  dashboard.addEventListener('close', () => github.stop());
+  updateSetup();
   if (launcher) {
     refresh();
   }
   mode.addEventListener('change', updateSetup);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (working || !form.reportValidity()) {
+    const viaGitHub = mode.value === 'github';
+    if (working || !form.reportValidity() || (viaGitHub && !github.ready)) {
       return;
     }
     showError();
-    setWorking(true, mode.value === 'create'
-      ? 'Creating your site and preparing Studio… This may take a moment.'
+    setWorking(true, viaGitHub
+      ? `Opening ${github.site.owner}/${github.site.repo} in Studio… This may take a moment.`
       : 'Starting Studio and importing missing content if needed…');
+    const spinner = document.createElement('span');
+    spinner.className = 'spinner';
+    spinner.setAttribute('aria-hidden', 'true');
+    submit.prepend(spinner);
+    submit.setAttribute('aria-busy', 'true');
     let ready = false;
     try {
-      const result = await studio.mutate(`${studio.route}/sites/open`, 'POST', {
-        mode: mode.value,
-        directory: directory.value.trim(),
-        source: $('#sites-source').value.trim(),
-      });
+      const result = await studio.mutate(`${studio.route}/sites/open`, 'POST', viaGitHub
+        ? { mode: 'github', owner: github.site.owner, repo: github.site.repo }
+        : {
+          mode: mode.value,
+          directory: directory.value.trim(),
+          source: $('#sites-source').value.trim(),
+        });
       ready = true;
+      if (viaGitHub) {
+        github.reset();
+      }
       if (!await studio.navigate(result.url)) {
         status.textContent = 'Site is ready. Your current draft is preserved; use Open site when ready.';
       }
@@ -284,7 +314,13 @@ export function initSites(studio) {
       showError(reason.message);
       status.textContent = 'The current workspace has not been changed.';
     } finally {
+      spinner.remove();
+      submit.removeAttribute('aria-busy');
       setWorking(false, status.textContent);
+      if (viaGitHub) {
+        submit.dataset.unavailable = String(!github.ready);
+        controls();
+      }
       if (ready) {
         const notice = status.textContent;
         await refresh();

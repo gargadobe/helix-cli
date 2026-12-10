@@ -16,7 +16,12 @@ import fs from 'fs/promises';
 import { fork } from 'child_process';
 import { fileURLToPath } from 'url';
 import { readSiteSource, siteOrigin } from '../content/site-import.js';
-import { contentDirectory, studioHome, workspaceDirectory } from '../content/studio-workspace.js';
+import {
+  contentDirectory, initializeWorkspace, studioHome, workspaceDirectory,
+} from '../content/studio-workspace.js';
+import { writeStarterContent } from '../create.cmd.js';
+import GitUtils from '../git-utils.js';
+import { validateRepository } from './StudioGitHub.js';
 
 const ROUTE = '/.aem/cli/studio';
 const WORKER = fileURLToPath(new URL('./StudioSiteWorker.js', import.meta.url));
@@ -110,12 +115,14 @@ export default class StudioSites {
     directory = studioHome(),
     launch = launchWorker,
     launcher = false,
+    github = null,
   } = {}) {
     this.project = project;
     this.server = server;
     this.directory = directory;
     this.launch = launch;
     this.launcher = launcher;
+    this.github = github;
     this.children = new Set();
     this.pending = null;
     this.closed = false;
@@ -267,6 +274,7 @@ export default class StudioSites {
     let directory;
     let source;
     let create = false;
+    let github = false;
     if (body?.id) {
       if (typeof body.id !== 'string' || !/^[a-f0-9]{64}$/.test(body.id)) {
         fail(400, 'Choose a known Studio site.');
@@ -280,6 +288,9 @@ export default class StudioSites {
         return { url: record.url, id: record.id };
       }
       ({ directory, source } = record);
+    } else if (body?.mode === 'github') {
+      ({ directory, source } = await this.cloneGitHub(body));
+      github = true;
     } else {
       if (!['create', 'existing'].includes(body?.mode)) {
         fail(400, 'Choose Create new site or Open existing folder.');
@@ -329,11 +340,26 @@ export default class StudioSites {
         fail(400, 'Provide the EDS preview/live URL to import this project’s pages.');
       }
     }
-    const result = await this.launch(
-      { directory, source, create },
-      async () => this.remember(await fs.realpath(directory), { source, url: null }),
-      (child) => this.trackChild(child),
-    );
+    let result;
+    try {
+      result = await this.launch(
+        { directory, source, create },
+        async () => this.remember(await fs.realpath(directory), { source, url: null }),
+        (child) => this.trackChild(child),
+      );
+    } catch (error) {
+      // A new GitHub site may not serve its pages yet; open it with starter pages instead.
+      const pages = github ? contentDirectory(directory) : null;
+      if (!pages || this.closed || await exists(pages)) {
+        throw error;
+      }
+      await writeStarterContent(directory, path.basename(directory), pages);
+      result = await this.launch(
+        { directory, source, create },
+        async () => {},
+        (child) => this.trackChild(child),
+      );
+    }
     if (this.closed) {
       result.child?.kill('SIGTERM');
       fail(503, 'Studio stopped while the site was starting. Project files have been kept.');
@@ -352,6 +378,71 @@ export default class StudioSites {
       fail(502, 'The site started but did not answer its readiness check. Retry Open site.');
     }
     return { url, id: record.id };
+  }
+
+  /**
+   * Returns the local folder for a GitHub site in the projects folder.
+   */
+  githubDirectory(owner, repo) {
+    validateRepository(owner, repo);
+    return path.join(this.directory, 'projects', repo);
+  }
+
+  /**
+   * Clones a GitHub repository into the projects folder, or reuses an earlier clone of the same
+   * repository, and prepares its private Studio workspace. Repeated calls share one clone.
+   */
+  async prepareGitHub(owner, repo) {
+    if (!this.github) {
+      fail(501, 'GitHub setup is not available.');
+    }
+    const directory = this.githubDirectory(owner, repo);
+    this.preparing ||= new Map();
+    if (!this.preparing.has(directory)) {
+      const task = (async () => {
+        await this.initialize();
+        await fs.mkdir(path.dirname(directory), { recursive: true, mode: 0o700 });
+        const status = await this.github.status(owner, repo);
+        if (await exists(directory)) {
+          const origin = (await GitUtils.getOrigin(directory)).replace(/\.git$/, '').toLowerCase();
+          if (!origin.endsWith(`github.com/${owner}/${repo}`.toLowerCase())
+            && !origin.endsWith(`github.com:${owner}/${repo}`.toLowerCase())) {
+            fail(409, `${directory} already exists and is not a clone of ${owner}/${repo}. Open it with Open existing project instead.`);
+          }
+        } else {
+          await this.github.clone(owner, repo, directory);
+        }
+        const canonical = await fs.realpath(directory);
+        await initializeWorkspace(canonical);
+        await this.remember(canonical, { source: status.previewUrl, url: null });
+        return { directory: canonical, source: status.previewUrl, content: status.content };
+      })();
+      this.preparing.set(directory, task);
+      task.finally(() => this.preparing.delete(directory)).catch(() => {});
+    }
+    return this.preparing.get(directory);
+  }
+
+  /**
+   * Prepares a GitHub site for opening. Sites without pulled or published content get local
+   * starter pages so Studio can open them.
+   */
+  async cloneGitHub(body) {
+    const { owner, repo } = body || {};
+    const { directory, source, content } = await this.prepareGitHub(owner, repo);
+    if (!content && !await exists(contentDirectory(directory))) {
+      await writeStarterContent(directory, repo, contentDirectory(directory));
+    }
+    return { directory, source };
+  }
+
+  /**
+   * Whether the Studio for a project folder is already running.
+   */
+  async running(directory) {
+    await this.initialize();
+    const record = await this.readRecord(path.join(this.directory, 'sites', `${identifier(directory)}.json`));
+    return !!record && this.online(record);
   }
 
   close() {

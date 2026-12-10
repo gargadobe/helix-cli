@@ -59,6 +59,47 @@ button.project-context:hover { background: var(--gray-75); }
 .sites-form label input, .sites-form label select { flex-basis: 100%; width: 100%; font-weight: 400; }
 .sites-form .dialog-actions { margin-top: 0; }
 .sites-error { margin: 0; padding: var(--space-md); color: var(--negative); background: var(--negative-subtle); border-radius: var(--radius); overflow-wrap: anywhere; }
+.sites-local { display: grid; gap: var(--space-md); }
+.sites-local[hidden], .sites-steps[hidden] { display: none; }
+.sites-local > label { display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: baseline; font-size: 13px; font-weight: 600; }
+.sites-steps { display: grid; gap: var(--space-sm); margin: 0; padding: 0; list-style: none; }
+.sites-steps > li { display: grid; gap: var(--space-sm); padding: var(--space-md); border: 1px solid var(--gray-200); border-radius: var(--radius); background: var(--gray-25); }
+.sites-steps > li[data-state="todo"] { opacity: .6; }
+.sites-steps > li[data-state="current"] { border-color: var(--accent); }
+.sites-steps h4 { display: flex; align-items: center; gap: var(--space-sm); margin: 0; font-size: 14px; }
+.step-number { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: var(--radius-pill); background: var(--gray-100); font-size: 12px; }
+.sites-steps > li[data-state="current"] .step-number { background: var(--accent); color: var(--gray-25); }
+.sites-steps > li[data-state="done"] .step-number { background: var(--positive); color: var(--gray-25); }
+.step-body { display: grid; gap: var(--space-sm); justify-items: start; font-size: 13px; }
+.step-body:empty { display: none; }
+.step-body p { margin: 0; }
+.step-body label:not(.check) { display: grid; gap: var(--space-xs); font-size: 13px; font-weight: 600; }
+.step-body label input:not([type="checkbox"]) { width: 100%; font-weight: 400; }
+.setup-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--space-sm); width: 100%; }
+.setup-actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); align-items: center; }
+.setup-account { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); }
+.setup-account img { border-radius: var(--radius-pill); }
+.setup-code code { display: inline-block; padding: var(--space-sm) var(--space-md); border: 1px dashed var(--gray-400); border-radius: var(--radius); background: var(--gray-50); font-size: 22px; font-weight: 700; letter-spacing: .12em; user-select: all; }
+.setup-warning { color: var(--negative); }
+.setup-success { color: var(--positive); }
+.setup-instructions { display: grid; gap: var(--space-xs); margin: 0; padding-left: var(--space-lg); }
+.setup-checks { display: grid; gap: var(--space-xs); margin: 0; padding: 0; list-style: none; }
+.setup-check { display: flex; align-items: center; gap: var(--space-sm); color: var(--gray-700); }
+.setup-check .icon { width: 16px; height: 16px; flex: none; }
+.setup-check[data-state="done"] { color: var(--positive); }
+.setup-check[data-state="checking"] { color: var(--gray-800); }
+.spinner { display: inline-block; flex: none; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+button[aria-busy="true"], button[aria-busy="true"]:disabled { cursor: progress; opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation-duration: 2.4s; }
+}
+a.button { display: inline-flex; align-items: center; gap: 6px; height: var(--control); padding: 0 14px; border-radius: var(--radius); font-weight: 600; text-decoration: none; white-space: nowrap; }
+a.button.primary { background: var(--accent); color: var(--gray-25); }
+a.button.primary:hover { background: var(--accent-hover); }
+a.button .icon { width: 14px; height: 14px; }
+@media (max-width: 600px) {
+  .setup-fields { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 600px) {
   .sites-dashboard { width: calc(100% - var(--space-lg)); max-height: calc(100dvh - var(--space-lg)); padding: var(--space-lg); border-radius: var(--radius-panel); }
   .sites-heading > div { padding-bottom: 0; }

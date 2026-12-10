@@ -22,8 +22,8 @@ describe('Studio local sites dashboard', () => {
   let state;
   const $ = (selector) => dashboard.querySelector(selector);
 
-  async function waitFor(condition) {
-    const deadline = Date.now() + 3000;
+  async function waitFor(condition, timeout = 3000) {
+    const deadline = Date.now() + timeout;
     while (!condition()) {
       if (Date.now() > deadline) {
         throw Error('Sites dashboard did not update.');
@@ -41,6 +41,7 @@ describe('Studio local sites dashboard', () => {
   }
 
   beforeEach(() => {
+    sessionStorage.removeItem('aem-studio-github-site');
     trigger = document.createElement('button');
     trigger.id = 'workspace-switcher';
     document.body.append(trigger);
@@ -143,11 +144,14 @@ describe('Studio local sites dashboard', () => {
       });
     };
     $('#sites-add').click();
+    const mode = $('#sites-mode');
+    mode.value = 'existing';
+    mode.dispatchEvent(new Event('change'));
     $('#sites-directory').value = '/sites/new';
     $('#sites-form').dispatchEvent(new Event('submit', { cancelable: true }));
     $('#sites-form').dispatchEvent(new Event('submit', { cancelable: true }));
     assert.equal(mutations.length, 1);
-    assert.equal(mutations[0][2].mode, 'create');
+    assert.equal(mutations[0][2].mode, 'existing');
     assert.isTrue($('#sites-submit').disabled);
     const cancel = new Event('cancel', { cancelable: true });
     dashboard.dispatchEvent(cancel);
@@ -155,5 +159,126 @@ describe('Studio local sites dashboard', () => {
     finish({ url: 'http://127.0.0.1:32100/.aem/cli/studio' });
     await waitFor(() => navigations.length && dashboard.getAttribute('aria-busy') === 'false');
     assert.include($('#sites-status').textContent, 'current draft is preserved');
+  });
+
+  it('guides GitHub sign-in, repository creation, Code Sync and Adobe content before opening the new site', async () => {
+    let account = { state: 'signed-out', message: '' };
+    let repository = null;
+    let content = {
+      cloned: false, destination: 'octo/my-site', authentication: { state: 'idle', authenticated: false }, pulled: null,
+    };
+    let releaseCreate;
+    const site = {
+      owner: 'octo', repo: 'my-site', htmlUrl: 'https://github.com/octo/my-site', codeSyncUrl: 'https://github.com/apps/aem-code-sync/installations/new', ready: true, codeSync: false, content: false,
+    };
+    const popup = {
+      document: { body: {} },
+      location: {
+        replace(url) {
+          popup.url = url;
+        },
+      },
+      close() {
+        popup.closed = true;
+      },
+    };
+    const originalOpen = window.open;
+    window.open = () => popup;
+    studio.request = async (url) => {
+      if (url === '/studio/github') {
+        return account;
+      }
+      if (url === '/studio/github/repos/octo/my-site') {
+        return repository;
+      }
+      if (url === '/studio/github/repos/octo/my-site/content') {
+        return content;
+      }
+      return state;
+    };
+    studio.mutate = async (...args) => {
+      mutations.push(args);
+      if (args[0] === '/studio/github/login') {
+        account = { state: 'pending', userCode: 'ABCD-1234', verificationUri: 'https://github.com/login/device' };
+        return account;
+      }
+      if (args[0] === '/studio/github/repos') {
+        await new Promise((resolve) => {
+          releaseCreate = resolve;
+        });
+        repository = { ...site };
+        return repository;
+      }
+      if (args[0].endsWith('/content/auth')) {
+        content = { ...content, cloned: true, authentication: { state: 'waiting', authenticated: false, loginUrl: 'https://ims.example/authorize' } };
+        return content;
+      }
+      if (args[0].endsWith('/content/pull')) {
+        content = { ...content, pulled: { files: 4, starter: false } };
+        return content;
+      }
+      return { url: 'http://127.0.0.1:32100/.aem/cli/studio' };
+    };
+    try {
+      await open();
+      $('#sites-add').click();
+      assert.equal($('#sites-mode').value, 'github');
+      assert.isTrue($('#sites-local').hidden);
+      await waitFor(() => $('#github-login'));
+      assert.isTrue($('#sites-submit').disabled);
+      $('#github-login').click();
+      await waitFor(() => $('#github-code'));
+      assert.equal($('#github-code').textContent, 'ABCD-1234');
+      account = { state: 'signed-in', user: { login: 'octo', avatarUrl: null } };
+      await waitFor(() => $('#github-name'), 5000);
+      assert.equal($('#github-owner').value, 'octo');
+      $('#github-name').value = 'Bad Name';
+      $('#github-create').click();
+      await waitFor(() => $('#github-error'));
+      $('#github-name').value = 'my-site';
+      $('#github-create').click();
+      await waitFor(() => $('#github-create .spinner'));
+      assert.equal($('#github-create').getAttribute('aria-busy'), 'true');
+      releaseCreate();
+      await waitFor(() => $('#github-code-sync'));
+      assert.deepEqual(mutations.at(-1), ['/studio/github/repos', 'POST', { owner: 'octo', name: 'my-site', private: false }]);
+      assert.include($('[data-step="sync"]').textContent, 'opens a new page');
+      assert.isNull($('.setup-checks'));
+      assert.equal($('[data-step="content"]').dataset.state, 'todo');
+      assert.isTrue($('#sites-submit').disabled);
+
+      $('#github-check').click();
+      await waitFor(() => $('.setup-check[data-state="checking"]'));
+      assert.include($('[data-step="sync"]').textContent, 'Checking AEM Code Sync');
+      assert.equal($('[data-step="content"]').dataset.state, 'todo');
+      repository = { ...site, codeSync: true };
+      await waitFor(() => $('[data-step="sync"]').dataset.state === 'done', 5000);
+      assert.include($('[data-step="sync"]').textContent, 'All steps are complete');
+      assert.equal($('[data-step="content"]').dataset.state, 'current');
+      assert.isTrue($('#sites-submit').disabled);
+
+      await waitFor(() => $('#adobe-login'));
+      $('#adobe-login').click();
+      await waitFor(() => popup.url);
+      assert.equal(popup.url, 'https://ims.example/authorize');
+      assert.include($('[data-step="content"]').textContent, 'Complete Adobe sign-in');
+      content = { ...content, authentication: { state: 'signed-in', authenticated: true } };
+      await waitFor(() => $('#github-pull'), 5000);
+      assert.isTrue(popup.closed);
+      assert.isTrue($('#sites-submit').disabled);
+      $('#github-pull').click();
+      await waitFor(() => $('[data-step="content"]').dataset.state === 'done');
+      assert.include($('[data-step="content"]').textContent, 'Pulled 4 files');
+      assert.isFalse($('#sites-submit').disabled);
+
+      $('#sites-form').dispatchEvent(new Event('submit', { cancelable: true }));
+      assert.ok($('#sites-submit .spinner'));
+      await waitFor(() => navigations.length);
+      assert.deepEqual(mutations.at(-1), ['/studio/sites/open', 'POST', { mode: 'github', owner: 'octo', repo: 'my-site' }]);
+      assert.isNull(sessionStorage.getItem('aem-studio-github-site'));
+      await waitFor(() => !$('#sites-submit .spinner'));
+    } finally {
+      window.open = originalOpen;
+    }
   });
 });
