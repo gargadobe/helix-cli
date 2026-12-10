@@ -58,6 +58,52 @@ export default class StudioEds {
     }
   }
 
+  async pageState(pagePath, revision) {
+    const entry = (await this.changes.pages.files()).find((page) => page.path === pagePath);
+    if (!entry) {
+      throw fail(404, 'Open an existing local page before using EDS delivery.');
+    }
+    const directory = contentDirectory(this.project.directory);
+    const file = path.relative(directory, entry.file).split(path.sep).join('/');
+    const current = await this.changes.local(directory, file);
+    if (current === null || (revision !== undefined && digest(current) !== revision)) {
+      throw fail(409, 'The saved page changed. Reload and review it before using EDS delivery.');
+    }
+    const content = await this.changes.content();
+    const state = {
+      file,
+      revision: digest(current),
+      connected: !!content.destination && !content.canConnect,
+      synced: false,
+    };
+    if (!state.connected) {
+      return { ...state, reason: 'Connect DA in Changes, then push this page. Saving locally does not upload content.' };
+    }
+    const connection = content.mode === 'http' ? await this.changes.httpConfig() : null;
+    if (content.files.some((change) => change.path === file)
+      || (content.mode === 'http' && connection?.synced?.[file] !== state.revision)) {
+      return { ...state, reason: 'Push the saved changes for this page to DA before previewing or publishing it.' };
+    }
+    return { ...state, synced: true, reason: '' };
+  }
+
+  async status(pagePath) {
+    const configuration = this.configuration();
+    try {
+      const state = await this.pageState(pagePath);
+      return {
+        ...configuration,
+        ...state,
+        ready: configuration.available && state.synced && !this.changes.publishing,
+        reason: this.changes.publishing
+          ? 'Wait for the current upload or publishing operation to finish.'
+          : state.reason || configuration.reason || '',
+      };
+    } catch (error) {
+      return { ...configuration, ready: false, reason: error.message };
+    }
+  }
+
   // eslint-disable-next-line class-methods-use-this
   async request(target, operation, pagePath, token) {
     const encoded = [target.org, target.site, target.ref, ...pagePath.slice(1).split('/')]
@@ -109,28 +155,18 @@ export default class StudioEds {
     this.changes.publishing = true;
     let previewed = false;
     try {
-      const entry = (await this.changes.pages.files()).find((page) => page.path === body.path);
-      if (!entry) {
-        throw fail(404, 'Open an existing local page before using EDS delivery.');
-      }
-      const relative = path.relative(contentDirectory(this.project.directory), entry.file)
-        .split(path.sep).join('/');
-      const current = await this.changes.local(contentDirectory(this.project.directory), relative);
-      if (current === null || digest(current) !== body.revision) {
-        throw fail(409, 'The saved page changed. Reload and review it before using EDS delivery.');
-      }
-      const content = await this.changes.content();
-      if (!content.destination || content.canConnect) {
-        throw fail(409, 'Connect DA publishing and push this page to DA first.');
-      }
-      if (content.files.some((file) => file.path === relative)) {
-        throw fail(409, 'Push the saved changes for this page to DA before previewing or publishing it.');
+      const state = await this.pageState(body.path, body.revision);
+      if (!state.synced) {
+        throw fail(409, state.reason);
       }
       const token = await this.changes.publishingToken();
       await this.request(target, 'preview', body.path, token);
       previewed = true;
       if (operation === 'publish') {
-        const latest = await this.changes.local(contentDirectory(this.project.directory), relative);
+        const latest = await this.changes.local(
+          contentDirectory(this.project.directory),
+          state.file,
+        );
         if (latest === null || digest(latest) !== body.revision) {
           throw fail(409, 'The local page changed during preview. Push and review its changes before publishing live.');
         }

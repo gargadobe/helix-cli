@@ -869,6 +869,16 @@ export function initChanges(studio) {
       refresh();
     }
   });
+  studio.on('review-content', ({ file }) => {
+    selectTab('content');
+    if (file) {
+      selectedContent.clear();
+      selectedContent.add(file);
+      selectionInitialized = true;
+      activeFiles.set('content', file);
+    }
+    studio.showTab('changes');
+  });
   studio.on('tab', (name) => {
     document.querySelector('.workspace')?.classList.toggle('reviewing-changes', name === 'changes');
     if (name === 'changes') {

@@ -219,7 +219,7 @@ const SHELL = `${SHELL_HEAD}
 <button id="agent-send" type="submit" class="primary agent-send" data-icon="send" aria-label="Send" disabled></button></div></form></div></section>
 <div role="separator" tabindex="0" class="resize-handle" data-resize="sidebar" aria-orientation="vertical" aria-label="Resize sidebar" title="Drag or use arrow keys to resize. Double-click to reset."></div></aside>
 <section class="pane" aria-label="Authoring document">
-<div class="pane-heading"><h1>Document</h1><code id="document-path">No page open</code></div>
+<div class="pane-heading"><h1>Content editor</h1><code id="document-path">No page open</code></div>
 <div class="pane-bar" role="toolbar" aria-label="Text formatting" id="format-bar">
 <select id="format-block" aria-label="Text style"><option value="">Text style</option><option value="p">Paragraph</option>
 <option value="h1">Heading 1</option><option value="h2">Heading 2</option><option value="h3">Heading 3</option>
@@ -237,13 +237,13 @@ const SHELL = `${SHELL_HEAD}
 <button type="button" class="icon-button" data-command="removeFormat" data-icon="eraser" data-tip="Clear formatting" aria-label="Clear formatting"></button></div>
 <iframe id="document" title="Editable authoring document" sandbox="allow-same-origin allow-scripts"></iframe>
 <div role="separator" tabindex="0" class="resize-handle" data-resize="editor" aria-orientation="vertical" aria-label="Resize editor and preview" title="Drag or use arrow keys to resize. Double-click to reset."></div></section>
-<section class="pane" aria-label="Site preview"><div class="pane-heading"><h2 class="pane-title">Preview</h2>
+<section class="pane" aria-label="Site preview"><div class="pane-heading"><h2 class="pane-title">Local preview</h2>
 <div class="segmented icons" role="group" aria-label="Preview width" id="viewport">
 <button type="button" data-width="" aria-pressed="true" data-icon="desktop" data-tip="Desktop" aria-label="Desktop"></button>
 <button type="button" data-width="768" aria-pressed="false" data-icon="tablet" data-tip="Tablet" aria-label="Tablet"></button>
 <button type="button" data-width="390" aria-pressed="false" data-icon="mobile" data-tip="Mobile" aria-label="Mobile"></button></div>
 <button id="refresh-preview" type="button" class="icon-button" data-idle data-edit data-icon="refresh" data-tip="Refresh preview" aria-label="Refresh preview"></button>
-<a id="open-preview" class="icon-button" target="_blank" rel="noopener" data-icon="external" data-tip="Open live page" aria-label="Open live page" hidden></a></div>
+<a id="open-preview" class="icon-button" target="_blank" rel="noopener" data-icon="external" data-tip="Open local preview" aria-label="Open local preview" hidden></a></div>
 <div class="preview-context"><span class="local-indicator" aria-hidden="true"></span><span id="preview-state">Saved content · local code</span></div>
 <div class="stage"><iframe id="preview" title="Rendered site preview" sandbox="allow-scripts allow-same-origin"></iframe></div>
 </section></div></main>
@@ -662,7 +662,10 @@ export default class ContentStudio {
     router.post('/variants/:id/finalize', mutation, json, asyncHandler(async (req, res) => {
       res.json(await this.variants.finalize(req.params.id, req.body));
     }));
-    router.get('/eds', (req, res) => res.json(this.eds.configuration()));
+    router.get('/eds', asyncHandler(async (req, res) => {
+      res.set('Cache-Control', 'no-store').json(req.query.path === undefined
+        ? this.eds.configuration() : await this.eds.status(req.query.path));
+    }));
     router.post('/eds/:action', mutation, json, asyncHandler(async (req, res) => {
       res.json(await this.eds.run(req.params.action, req.body));
     }));
